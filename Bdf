@@ -1,0 +1,71 @@
+$query = "SELECT 
+                s.id_subs,
+                COALESCE(NULLIF(TRIM(s.empresa), ''), '') AS matriz,
+                COALESCE(NULLIF(TRIM(s.cliente), ''), NULLIF(TRIM(s.empresa), ''), '') AS cliente,
+                s.nombre_trabajador,
+                s.numdocumento,
+                s.fecha_inicio,
+                s.fecha_fin,
+                {$selectEstado}
+                totales.total_dias_trabajador AS total_dias,
+                COALESCE(MAX(sr.tiene_fecha_cobro), 0) AS tiene_fecha_cobro,
+                COALESCE(MAX(sr.tiene_pago_registrado), 0) AS tiene_pago_registrado
+          FROM subsidios s
+          INNER JOIN (
+              SELECT 
+                  numdocumento,
+                  SUM(DATEDIFF(fecha_fin, fecha_inicio) + 1) AS total_dias_trabajador
+              FROM subsidios
+              GROUP BY numdocumento
+          ) totales ON s.numdocumento = totales.numdocumento
+          LEFT JOIN (
+              SELECT
+                  id_subs,
+                  MAX(CASE WHEN fecha_cobro IS NOT NULL AND TRIM(CAST(fecha_cobro AS CHAR)) <> '' AND TRIM(CAST(fecha_cobro AS CHAR)) <> '0000-00-00' THEN 1 ELSE 0 END) AS tiene_fecha_cobro,
+                  MAX(CASE WHEN monto_pagado IS NOT NULL AND monto_pagado > 0 THEN 1 ELSE 0 END) AS tiene_pago_registrado
+              FROM sub_reporte
+              GROUP BY id_subs
+          ) sr ON sr.id_subs = s.id_subs
+          GROUP BY
+              s.id_subs,
+              s.empresa,
+              s.cliente,
+              s.nombre_trabajador,
+              s.numdocumento,
+              s.fecha_inicio,
+              s.fecha_fin,
+              " . ($tieneColEstado ? "s.estado," : "") . "
+              totales.total_dias_trabajador
+          ORDER BY s.id_subs DESC";
+
+
+
+
+$query = "SELECT
+            sr.id,
+            COALESCE(NULLIF(TRIM(sr.empresa), ''), NULLIF(TRIM(s.empresa), ''), '') AS matriz,
+            COALESCE(NULLIF(TRIM(sr.cliente), ''), NULLIF(TRIM(s.cliente), ''), NULLIF(TRIM(sr.empresa), ''), NULLIF(TRIM(s.empresa), ''), '') AS cliente,
+            COALESCE(NULLIF(TRIM(sr.nombres), ''), NULLIF(TRIM(s.nombre_trabajador), ''), '') AS nombres,
+            sr.DNI,
+            COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0) AS total_dias_subsidio,
+            CASE
+                WHEN COALESCE(sr.monto_diario, 0) > 0 THEN sr.monto_diario
+                WHEN COALESCE(sr.monto_pagado, 0) > 0 AND COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0) > 0
+                    THEN ROUND(sr.monto_pagado / COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0), 2)
+                ELSE 0
+            END AS monto_diario,
+            CASE
+                WHEN COALESCE(sr.monto_total_esperado, 0) > 0 THEN sr.monto_total_esperado
+                WHEN COALESCE(sr.monto_pagado, 0) > 0 THEN sr.monto_pagado
+                ELSE COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0) *
+                     CASE
+                         WHEN COALESCE(sr.monto_diario, 0) > 0 THEN sr.monto_diario
+                         WHEN COALESCE(sr.monto_pagado, 0) > 0 AND COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0) > 0
+                             THEN ROUND(sr.monto_pagado / COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0), 2)
+                         ELSE 0
+                     END
+            END AS monto_total
+          FROM sub_reporte sr
+          LEFT JOIN subsidios s ON s.id_subs = sr.id_subs
+          WHERE sr.DNI IS NOT NULL AND TRIM(sr.DNI) <> ''
+          ORDER BY sr.id DESC";
