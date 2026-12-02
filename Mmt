@@ -1,0 +1,861 @@
+<?php
+session_start();
+include "../conexion.php";
+include "includes/headerSub.php";
+?>
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reporte de Subsidios</title>
+</head>
+<body>
+    
+<div class="container-fluid px-4 py-4" style="background-color: #eaebec; min-height: 90vh;">
+    
+    <!-- Encabezado Histórico -->
+    <div class="card border-0 shadow-sm rounded-4 mb-2 p-1 bg-white border-start border-secondary border-4">
+            <div>
+                <h3 class="fw-bold text-purple mb-1 text-center" style="color: #8527c4;">SUBSIDIOS REPORTE</h3>
+            </div>
+    </div>
+
+    <!-- Filtros de Búsqueda -->
+    <div class="card border-0 shadow-sm rounded-4 mb-4 p-4 bg-white">
+        <form id="filtroForm">
+            <div class="row align-items-end g-3">
+                <div class="col-md-4">
+                    <label for="matriz" class="form-label text-secondary fw-bold small">Filtro por Matriz</label>
+                    <select id="matriz" name="matriz" class="form-select shadow-none border-light bg-light py-2 rounded-3">
+                        <option value="">Selecciona una opción</option>
+                        <option value="all">Todos</option>
+                        <option value="1">T-SOLUCIONA S.A.C.</option>
+                        <option value="4">GRUPO T-SOLUCIONA E.I.R.L.</option>
+                        <option value="9">PERÚ INTERMEDIACIÓN LABORAL SAC</option>
+                        <option value="15">X-TERNA E.I.R.L.</option>
+                    </select>
+                </div>
+                
+                <div class="col-md-4">
+                    <label for="cliente" class="form-label text-secondary fw-bold small">Filtro por Cliente</label>
+                    <select id="cliente" name="cliente" class="form-select shadow-none border-light bg-light py-2 rounded-3">
+                        <option value="">Selecciona una opción</option>
+                        <?php
+                        $query_cli2 = "SELECT cli_iId, cli_vcRazonSocial FROM cliente WHERE cli_iId NOT IN (2, 3, 7, 8, 11, 16, 17, 18)";
+                        $result_cli2 = $conn ? $conn->query($query_cli2) : false;
+                        if ($result_cli2 && $result_cli2->num_rows > 0) {
+                            while ($row_cli2 = $result_cli2->fetch_assoc()) {
+                                echo '<option value="' . htmlspecialchars($row_cli2['cli_vcRazonSocial'], ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($row_cli2['cli_vcRazonSocial'], ENT_QUOTES, 'UTF-8') . '</option>';
+                            }
+                        }
+                        ?>
+                    </select>
+                </div>
+
+                <div class="col-md-2 text-md-end">
+                    <button type="button" class="btn btn-outline-dark px-4 shadow-sm w-100 rounded-3 py-2 fw-semibold" id="resetFiltro">
+                        <i class="fas fa-eraser me-1"></i> Limpiar
+                    </button>
+                </div>
+
+                <div class="col-md-2 text-md-end">
+                    <button type="button" id="descargarExcelSubsidio" class="btn btn-success shadow-sm px-4 rounded-3 text-white fw-semibold py-2">
+                        <i class="fas fa-file-excel me-2"></i> Exportar Excel
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+
+    
+    <!-- Tabla Histórica Detallada (Todos los registros de sub_reporte) -->
+    <div class="card border-0 shadow-sm rounded-4 p-4 bg-white">
+        <div class="table-responsive">
+            <table class="table table-striped table-bordered table-hover align-middle mb-0" id="tablaInventario">
+                <thead class="text-muted small text-uppercase bg-light sticky-top">
+                    <tr>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px; border-radius: 7px 0 0 0px;">ID</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px;">Matriz</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px;">Cliente</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px;">Nombres y Apellidos</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px;">DNI</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px;">Total Días</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px;">M. Diario</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px;">Monto Total</th>
+                        <th class="py-3 text-center fw-bold" style="background-color: #000000; color: white; height: 40px; border-radius: 0 7px 7px 0;">Acciones</th>
+                    </tr>
+                </thead>
+                <tbody class="border-top-0">
+                    <?php
+                    $query = "SELECT
+                                sr.id,
+                                sr.id_subs,
+                                sr.empresa AS sr_empresa,
+                                sr.cliente AS sr_cliente,
+                                sr.nombres AS sr_nombres,
+                                sr.DNI AS sr_dni,
+                                sr.estado AS sr_estado,
+                                sr.total_dias AS sr_total_dias,
+                                sr.monto_diario AS sr_monto_diario,
+                                sr.monto_total_esperado AS sr_monto_total_esperado,
+                                sr.fecha_presentacion AS sr_fecha_presentacion,
+                                sr.n_expediente AS sr_n_expediente,
+                                sr.fecha_cobro AS sr_fecha_cobro,
+                                sr.archivo_expediente AS sr_archivo_expediente,
+                                sr.tiene_observacion AS sr_tiene_observacion,
+                                sr.dias_subsanacion AS sr_dias_subsanacion,
+                                sr.motivo_observacion AS sr_motivo_observacion,
+                                sr.fecha_limite_subsanacion AS sr_fecha_limite_subsanacion,
+                                sr.archivo_observacion AS sr_archivo_observacion,
+                                sr.monto_pagado AS sr_monto_pagado,
+                                sr.archivo_voucher AS sr_archivo_voucher,
+                                sr.confirmado_tesoreria AS sr_confirmado_tesoreria,
+                                COALESCE(MIN(rel.matriz), NULLIF(TRIM(sr.empresa), ''), NULLIF(TRIM(s.empresa), ''), '') AS matriz,
+                                COALESCE(MIN(rel.cliente), NULLIF(TRIM(sr.cliente), ''), NULLIF(TRIM(s.cliente), ''), '') AS cliente,
+                                COALESCE(NULLIF(TRIM(sr.nombres), ''), NULLIF(TRIM(s.nombre_trabajador), ''), '') AS nombres,
+                                sr.DNI,
+                                COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0) AS total_dias_subsidio,
+                                CASE
+                                    WHEN COALESCE(sr.monto_diario, 0) > 0 THEN sr.monto_diario
+                                    WHEN COALESCE(sr.monto_pagado, 0) > 0 AND COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0) > 0
+                                        THEN ROUND(sr.monto_pagado / COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0), 2)
+                                    ELSE 0
+                                END AS monto_diario,
+                                CASE
+                                    WHEN COALESCE(sr.monto_total_esperado, 0) > 0 THEN sr.monto_total_esperado
+                                    WHEN COALESCE(sr.monto_pagado, 0) > 0 THEN sr.monto_pagado
+                                    ELSE COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0) *
+                                         CASE
+                                             WHEN COALESCE(sr.monto_diario, 0) > 0 THEN sr.monto_diario
+                                             WHEN COALESCE(sr.monto_pagado, 0) > 0 AND COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0) > 0
+                                                 THEN ROUND(sr.monto_pagado / COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0), 2)
+                                             ELSE 0
+                                         END
+                                END AS monto_total
+                              FROM sub_reporte sr
+                              LEFT JOIN subsidios s ON s.id_subs = sr.id_subs
+                              LEFT JOIN (
+                                  SELECT DISTINCT
+                                      cl.cli_vcRazonSocial AS matriz,
+                                      cli.cli_vcRazonSocial AS cliente
+                                  FROM cliente AS cli
+                                  INNER JOIN contrato AS c ON c.cli_iId = cli.cli_iId
+                                  INNER JOIN contrato_empresa AS cem ON cem.con_iId = c.con_iId
+                                  INNER JOIN cliente AS cl ON cl.cli_iId = cem.cli_iId
+                              ) rel ON (
+                                  rel.matriz = COALESCE(NULLIF(TRIM(sr.empresa), ''), NULLIF(TRIM(s.empresa), ''))
+                                  OR rel.cliente = COALESCE(NULLIF(TRIM(sr.empresa), ''), NULLIF(TRIM(s.empresa), ''))
+                                  OR rel.cliente = COALESCE(NULLIF(TRIM(sr.cliente), ''), NULLIF(TRIM(s.cliente), ''))
+                              )
+                              WHERE sr.DNI IS NOT NULL AND TRIM(sr.DNI) <> ''
+                              GROUP BY
+                                  sr.id,
+                                  sr.id_subs,
+                                  sr.empresa,
+                                  sr.cliente,
+                                  sr.nombres,
+                                  sr.DNI,
+                                  sr.estado,
+                                  sr.total_dias,
+                                  sr.monto_diario,
+                                  sr.monto_total_esperado,
+                                  sr.fecha_presentacion,
+                                  sr.n_expediente,
+                                  sr.fecha_cobro,
+                                  sr.archivo_expediente,
+                                  sr.tiene_observacion,
+                                  sr.dias_subsanacion,
+                                  sr.motivo_observacion,
+                                  sr.fecha_limite_subsanacion,
+                                  sr.archivo_observacion,
+                                  sr.monto_pagado,
+                                  sr.archivo_voucher,
+                                  sr.confirmado_tesoreria,
+                                  s.empresa,
+                                  s.cliente,
+                                  s.nombre_trabajador,
+                                  s.total_dias
+                              ORDER BY sr.id DESC";
+
+                    $query_run = $conn ? mysqli_query($conn, $query) : false;
+
+                    if ($query_run && mysqli_num_rows($query_run) > 0) {
+                        while ($row = mysqli_fetch_assoc($query_run)) {
+                            $totalDias = (int)$row['total_dias_subsidio'];
+                            $montoDiario = (float)$row['monto_diario'];
+                            $montoTotal = (float)$row['monto_total'];
+                    ?>
+                            <tr data-col-id="<?= htmlspecialchars((string)($row['id'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-id-subs="<?= htmlspecialchars((string)($row['id_subs'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-empresa="<?= htmlspecialchars((string)($row['matriz'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-cliente="<?= htmlspecialchars((string)($row['cliente'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-nombres="<?= htmlspecialchars((string)($row['sr_nombres'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-dni="<?= htmlspecialchars((string)($row['sr_dni'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-estado="<?= htmlspecialchars((string)($row['sr_estado'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-total-dias="<?= htmlspecialchars((string)($row['sr_total_dias'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-monto-diario="<?= htmlspecialchars((string)($row['sr_monto_diario'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-monto-total-esperado="<?= htmlspecialchars((string)($row['sr_monto_total_esperado'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-fecha-presentacion="<?= htmlspecialchars((string)($row['sr_fecha_presentacion'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-n-expediente="<?= htmlspecialchars((string)($row['sr_n_expediente'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-fecha-cobro="<?= htmlspecialchars((string)($row['sr_fecha_cobro'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-archivo-expediente="<?= htmlspecialchars((string)($row['sr_archivo_expediente'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-tiene-observacion="<?= htmlspecialchars((string)($row['sr_tiene_observacion'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-dias-subsanacion="<?= htmlspecialchars((string)($row['sr_dias_subsanacion'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-motivo-observacion="<?= htmlspecialchars((string)($row['sr_motivo_observacion'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-fecha-limite-subsanacion="<?= htmlspecialchars((string)($row['sr_fecha_limite_subsanacion'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-archivo-observacion="<?= htmlspecialchars((string)($row['sr_archivo_observacion'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-monto-pagado="<?= htmlspecialchars((string)($row['sr_monto_pagado'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-archivo-voucher="<?= htmlspecialchars((string)($row['sr_archivo_voucher'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-confirmado-tesoreria="<?= htmlspecialchars((string)($row['sr_confirmado_tesoreria'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                <td class="text-center align-middle small text-secondary fw-bold"><?= htmlspecialchars($row['id'] ?? '', ENT_QUOTES, 'UTF-8') ?></td>
+                                <td class="text-center align-middle text-secondary fw-bold"><?= htmlspecialchars($row['matriz'] ?? '', ENT_QUOTES, 'UTF-8') ?></td>
+                                <td class="text-center fw-bold text-secondary"><?= htmlspecialchars($row['cliente'] ?? '', ENT_QUOTES, 'UTF-8') ?></td>
+                                <td class="text-center align-middle text-secondary fw-bold"><?= htmlspecialchars($row['nombres'] ?? '', ENT_QUOTES, 'UTF-8') ?></td>
+                                <td class="text-center">
+                                    <span class="fs-6 fw-bold">
+                                        <code><?= htmlspecialchars($row['DNI'] ?? '', ENT_QUOTES, 'UTF-8') ?></code>
+                                    </span>
+                                </td>
+                                <td class="text-center">
+                                    <span class="badge bg-success-subtle text-secondary border border-primary-subtle px-3 py-2 rounded-pill fw-bold">
+                                        <?= $totalDias ?> días
+                                    </span>
+                                </td>
+                                <td class="text-center fw-bold text-secondary">S/ <?= number_format($montoDiario, 2) ?></td>
+                                <td class="text-center fw-bold text-dark">S/ <?= number_format($montoTotal, 2) ?></td>
+                                <td class="text-center pe-4">
+                                    <a href="procedimientos/generar_pdf_subsidio.php?id=<?= (int)$row['id'] ?>" 
+                                       target="_blank" 
+                                       class="btn btn-danger btn-sm px-3 shadow-sm rounded-pill fw-semibold py-2"
+                                       title="Generar PDF">
+                                        <i class="bi bi-file-earmark-pdf"></i> Generar PDF
+                                    </a>
+                                </td>
+                            </tr>
+                    <?php
+                        }
+                    }
+                    ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<?php include_once "includes/footer.php"; ?>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.6/js/dataTables.bootstrap5.min.js"></script>
+
+<script>
+    function escaparHtmlExcel(texto) {
+        return String(texto ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function normalizarEstado(estado) {
+        return String(estado ?? '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim();
+    }
+
+    $(document).ready(function() {
+        var table = $('#tablaInventario').DataTable({
+            "paging": false,
+            "pageLength": 10,
+            "lengthChange": false,
+            "ordering": false,
+            "info": false,
+            "searching": true,
+            "language": {
+                "paginate": { "previous": "Anterior", "next": "Siguiente" },
+                "info": "Mostrando _START_ a _END_ de _TOTAL_ registros",
+                "search": "Buscar:",
+                "zeroRecords": "No se encontraron registros"
+            }
+        });
+
+        $('#searchInput').on('keyup', function() {
+            table.search(this.value).draw();
+        });
+
+        const matrizSelect = $('#matriz');
+        const clienteSelect = $('#cliente');
+
+        matrizSelect.on('change', function() {
+            var val = $(this).val();
+            if (val !== "") {
+                clienteSelect.val("").prop('disabled', true);
+            } else {
+                clienteSelect.prop('disabled', false);
+            }
+            table.column(0).search(val === "all" || val === "" ? "" : $("option:selected", this).text()).draw();
+        });
+
+        clienteSelect.on('change', function() {
+            var val = $(this).val();
+            if (val !== "") {
+                matrizSelect.val("").prop('disabled', true);
+            } else {
+                matrizSelect.prop('disabled', false);
+            }
+            table.column(1).search(val === "" ? "" : $("option:selected", this).text()).draw();
+        });
+
+        $('#resetFiltro').on('click', function() {
+            $('#filtroForm')[0].reset();
+            matrizSelect.prop('disabled', false);
+            clienteSelect.prop('disabled', false);
+            table.search('').columns().search('').draw();
+        });
+
+        $('#descargarExcelSubsidio').on('click', function() {
+            const filas = table.rows({ search: 'applied' }).nodes();
+
+            if (!filas || filas.length === 0) {
+                alert('No hay registros para exportar.');
+                return;
+            }
+
+            const columnasBd = [
+                { key: 'ID', attr: 'data-col-id', texto: false },
+                { key: 'ID Subs', attr: 'data-col-id-subs', texto: false },
+                { key: 'Empresa', attr: 'data-col-empresa', texto: false },
+                { key: 'Cliente', attr: 'data-col-cliente', texto: false },
+                { key: 'Nombres', attr: 'data-col-nombres', texto: false },
+                { key: 'DNI', attr: 'data-col-dni', texto: true },
+                { key: 'Estado', attr: 'data-col-estado', texto: false },
+                { key: 'Total Días', attr: 'data-col-total-dias', texto: false },
+                { key: 'Monto Diario', attr: 'data-col-monto-diario', texto: false },
+                { key: 'Monto Total Esperado', attr: 'data-col-monto-total-esperado', texto: false },
+                { key: 'Fecha de Presentación', attr: 'data-col-fecha-presentacion', texto: true },
+                { key: 'N° Expediente', attr: 'data-col-n-expediente', texto: true },
+                { key: 'Fecha de Cobro', attr: 'data-col-fecha-cobro', texto: true },
+                { key: 'Archivo del Expediente', attr: 'data-col-archivo-expediente', texto: false },
+                { key: 'Tiene Observación', attr: 'data-col-tiene-observacion', texto: false },
+                { key: 'Días de Subsanación', attr: 'data-col-dias-subsanacion', texto: false },
+                { key: 'Motivo de Observación', attr: 'data-col-motivo-observacion', texto: false },
+                { key: 'Fecha Límite de Subsanación', attr: 'data-col-fecha-limite-subsanacion', texto: true },
+                { key: 'Archivo de Observación', attr: 'data-col-archivo-observacion', texto: false },
+                { key: 'Monto Pagado', attr: 'data-col-monto-pagado', texto: false },
+                { key: 'Archivo del Voucher', attr: 'data-col-archivo-voucher', texto: false },
+                { key: 'Confirmado por Tesorería', attr: 'data-col-confirmado-tesoreria', texto: false }
+            ];
+
+            let thHtml = '';
+            columnasBd.forEach(function(col) {
+                thHtml += `<th>${escaparHtmlExcel(col.key)}</th>`;
+            });
+
+            let bodyHtml = '';
+            $(filas).each(function() {
+                const $fila = $(this);
+                const esConciliacion = normalizarEstado($fila.attr('data-col-estado')) === 'conciliacion';
+                const estiloFila = esConciliacion ? ' style="background-color:#d1e7dd;"' : '';
+
+                bodyHtml += `<tr${estiloFila}>`;
+                columnasBd.forEach(function(col) {
+                    const valor = escaparHtmlExcel($fila.attr(col.attr) ?? '');
+                    const estilos = [];
+                    if (esConciliacion) {
+                        estilos.push('background-color:#d1e7dd');
+                    }
+                    if (col.texto) {
+                        estilos.push("mso-number-format:'\\@'");
+                    }
+                    const estiloAttr = estilos.length > 0 ? ` style="${estilos.join('; ')};"` : '';
+                    bodyHtml += `<td${estiloAttr}>${valor}</td>`;
+                });
+                bodyHtml += '</tr>';
+            });
+
+            const tablaHtml = `
+                <html xmlns:o="urn:schemas-microsoft-com:office:office"
+                      xmlns:x="urn:schemas-microsoft-com:office:excel"
+                      xmlns="http://www.w3.org/TR/REC-html40">
+                <head><meta charset="UTF-8"></head>
+                <body>
+                <table border="1">
+                    <thead>
+                        <tr style="background-color:#000000; color:#ffffff; font-weight:bold;">
+                            ${thHtml}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${bodyHtml}
+                    </tbody>
+                </table>
+                </body>
+                </html>
+            `;
+
+            const blob = new Blob(['\ufeff', tablaHtml], {
+                type: 'application/vnd.ms-excel;charset=utf-8;'
+            });
+            const url = URL.createObjectURL(blob);
+            const enlace = document.createElement('a');
+            enlace.href = url;
+            enlace.download = 'Reporte_Subsidios_' + new Date().toISOString().slice(0, 10) + '.xls';
+            document.body.appendChild(enlace);
+            enlace.click();
+            document.body.removeChild(enlace);
+            URL.revokeObjectURL(url);
+        });
+    });
+</script>
+</body>
+</html>
+
+
+<?php
+session_start();
+include "../conexion.php";
+include "includes/headerSub.php";
+?>
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reporte de Subsidios</title>
+</head>
+<body>
+    
+<div class="container-fluid px-4 py-4" style="background-color: #eaebec; min-height: 90vh;">
+    
+    <!-- Encabezado Histórico -->
+    <div class="card border-0 shadow-sm rounded-4 mb-2 p-1 bg-white border-start border-secondary border-4">
+            <div>
+                <h3 class="fw-bold text-purple mb-1 text-center" style="color: #8527c4;">SUBSIDIOS REPORTE</h3>
+            </div>
+    </div>
+
+    <!-- Filtros de Búsqueda -->
+    <div class="card border-0 shadow-sm rounded-4 mb-4 p-4 bg-white">
+        <form id="filtroForm">
+            <div class="row align-items-end g-3">
+                <div class="col-md-4">
+                    <label for="matriz" class="form-label text-secondary fw-bold small">Filtro por Matriz</label>
+                    <select id="matriz" name="matriz" class="form-select shadow-none border-light bg-light py-2 rounded-3">
+                        <option value="">Selecciona una opción</option>
+                        <option value="all">Todos</option>
+                        <option value="1">T-SOLUCIONA S.A.C.</option>
+                        <option value="4">GRUPO T-SOLUCIONA E.I.R.L.</option>
+                        <option value="9">PERÚ INTERMEDIACIÓN LABORAL SAC</option>
+                        <option value="15">X-TERNA E.I.R.L.</option>
+                    </select>
+                </div>
+                
+                <div class="col-md-4">
+                    <label for="cliente" class="form-label text-secondary fw-bold small">Filtro por Cliente</label>
+                    <select id="cliente" name="cliente" class="form-select shadow-none border-light bg-light py-2 rounded-3">
+                        <option value="">Selecciona una opción</option>
+                        <?php
+                        $query_cli2 = "SELECT cli_iId, cli_vcRazonSocial FROM cliente WHERE cli_iId NOT IN (2, 3, 7, 8, 11, 16, 17, 18)";
+                        $result_cli2 = $conn ? $conn->query($query_cli2) : false;
+                        if ($result_cli2 && $result_cli2->num_rows > 0) {
+                            while ($row_cli2 = $result_cli2->fetch_assoc()) {
+                                echo '<option value="' . htmlspecialchars($row_cli2['cli_vcRazonSocial'], ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($row_cli2['cli_vcRazonSocial'], ENT_QUOTES, 'UTF-8') . '</option>';
+                            }
+                        }
+                        ?>
+                    </select>
+                </div>
+
+                <div class="col-md-2 text-md-end">
+                    <button type="button" class="btn btn-outline-dark px-4 shadow-sm w-100 rounded-3 py-2 fw-semibold" id="resetFiltro">
+                        <i class="fas fa-eraser me-1"></i> Limpiar
+                    </button>
+                </div>
+
+                <div class="col-md-2 text-md-end">
+                    <button type="button" id="descargarExcelSubsidio" class="btn btn-success shadow-sm px-4 rounded-3 text-white fw-semibold py-2">
+                        <i class="fas fa-file-excel me-2"></i> Exportar Excel
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+
+    
+    <!-- Tabla Histórica Detallada (Todos los registros de sub_reporte) -->
+    <div class="card border-0 shadow-sm rounded-4 p-4 bg-white">
+        <div class="table-responsive">
+            <table class="table table-striped table-bordered table-hover align-middle mb-0" id="tablaInventario">
+                <thead class="text-muted small text-uppercase bg-light sticky-top">
+                    <tr>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px; border-radius: 7px 0 0 0px;">ID</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px;">Matriz</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px;">Cliente</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px;">Nombres y Apellidos</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px;">DNI</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px;">Total Días</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px;">M. Diario</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px;">Monto Total</th>
+                        <th class="py-3 text-center fw-bold" style="background-color: #000000; color: white; height: 40px; border-radius: 0 7px 7px 0;">Acciones</th>
+                    </tr>
+                </thead>
+                <tbody class="border-top-0">
+                    <?php
+                    $query = "SELECT
+                                sr.id,
+                                sr.id_subs,
+                                sr.empresa AS sr_empresa,
+                                sr.cliente AS sr_cliente,
+                                sr.nombres AS sr_nombres,
+                                sr.DNI AS sr_dni,
+                                sr.estado AS sr_estado,
+                                sr.total_dias AS sr_total_dias,
+                                sr.monto_diario AS sr_monto_diario,
+                                sr.monto_total_esperado AS sr_monto_total_esperado,
+                                sr.fecha_presentacion AS sr_fecha_presentacion,
+                                sr.n_expediente AS sr_n_expediente,
+                                sr.fecha_cobro AS sr_fecha_cobro,
+                                sr.archivo_expediente AS sr_archivo_expediente,
+                                sr.tiene_observacion AS sr_tiene_observacion,
+                                sr.dias_subsanacion AS sr_dias_subsanacion,
+                                sr.motivo_observacion AS sr_motivo_observacion,
+                                sr.fecha_limite_subsanacion AS sr_fecha_limite_subsanacion,
+                                sr.archivo_observacion AS sr_archivo_observacion,
+                                sr.monto_pagado AS sr_monto_pagado,
+                                sr.archivo_voucher AS sr_archivo_voucher,
+                                sr.confirmado_tesoreria AS sr_confirmado_tesoreria,
+                                COALESCE(MIN(rel.matriz), NULLIF(TRIM(sr.empresa), ''), NULLIF(TRIM(s.empresa), ''), '') AS matriz,
+                                COALESCE(MIN(rel.cliente), NULLIF(TRIM(sr.cliente), ''), NULLIF(TRIM(s.cliente), ''), '') AS cliente,
+                                COALESCE(NULLIF(TRIM(sr.nombres), ''), NULLIF(TRIM(s.nombre_trabajador), ''), '') AS nombres,
+                                sr.DNI,
+                                COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0) AS total_dias_subsidio,
+                                CASE
+                                    WHEN COALESCE(sr.monto_diario, 0) > 0 THEN sr.monto_diario
+                                    WHEN COALESCE(sr.monto_pagado, 0) > 0 AND COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0) > 0
+                                        THEN ROUND(sr.monto_pagado / COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0), 2)
+                                    ELSE 0
+                                END AS monto_diario,
+                                CASE
+                                    WHEN COALESCE(sr.monto_total_esperado, 0) > 0 THEN sr.monto_total_esperado
+                                    WHEN COALESCE(sr.monto_pagado, 0) > 0 THEN sr.monto_pagado
+                                    ELSE COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0) *
+                                         CASE
+                                             WHEN COALESCE(sr.monto_diario, 0) > 0 THEN sr.monto_diario
+                                             WHEN COALESCE(sr.monto_pagado, 0) > 0 AND COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0) > 0
+                                                 THEN ROUND(sr.monto_pagado / COALESCE(NULLIF(sr.total_dias, 0), s.total_dias, 0), 2)
+                                             ELSE 0
+                                         END
+                                END AS monto_total
+                              FROM sub_reporte sr
+                              LEFT JOIN subsidios s ON s.id_subs = sr.id_subs
+                              LEFT JOIN (
+                                  SELECT DISTINCT
+                                      cl.cli_vcRazonSocial AS matriz,
+                                      cli.cli_vcRazonSocial AS cliente
+                                  FROM cliente AS cli
+                                  INNER JOIN contrato AS c ON c.cli_iId = cli.cli_iId
+                                  INNER JOIN contrato_empresa AS cem ON cem.con_iId = c.con_iId
+                                  INNER JOIN cliente AS cl ON cl.cli_iId = cem.cli_iId
+                              ) rel ON (
+                                  rel.matriz = COALESCE(NULLIF(TRIM(sr.empresa), ''), NULLIF(TRIM(s.empresa), ''))
+                                  OR rel.cliente = COALESCE(NULLIF(TRIM(sr.empresa), ''), NULLIF(TRIM(s.empresa), ''))
+                                  OR rel.cliente = COALESCE(NULLIF(TRIM(sr.cliente), ''), NULLIF(TRIM(s.cliente), ''))
+                              )
+                              WHERE sr.DNI IS NOT NULL AND TRIM(sr.DNI) <> ''
+                              GROUP BY
+                                  sr.id,
+                                  sr.id_subs,
+                                  sr.empresa,
+                                  sr.cliente,
+                                  sr.nombres,
+                                  sr.DNI,
+                                  sr.estado,
+                                  sr.total_dias,
+                                  sr.monto_diario,
+                                  sr.monto_total_esperado,
+                                  sr.fecha_presentacion,
+                                  sr.n_expediente,
+                                  sr.fecha_cobro,
+                                  sr.archivo_expediente,
+                                  sr.tiene_observacion,
+                                  sr.dias_subsanacion,
+                                  sr.motivo_observacion,
+                                  sr.fecha_limite_subsanacion,
+                                  sr.archivo_observacion,
+                                  sr.monto_pagado,
+                                  sr.archivo_voucher,
+                                  sr.confirmado_tesoreria,
+                                  s.empresa,
+                                  s.cliente,
+                                  s.nombre_trabajador,
+                                  s.total_dias
+                              ORDER BY sr.id DESC";
+
+                    $query_run = $conn ? mysqli_query($conn, $query) : false;
+
+                    if ($query_run && mysqli_num_rows($query_run) > 0) {
+                        while ($row = mysqli_fetch_assoc($query_run)) {
+                            $totalDias = (int)$row['total_dias_subsidio'];
+                            $montoDiario = (float)$row['monto_diario'];
+                            $montoTotal = (float)$row['monto_total'];
+                    ?>
+                            <tr data-col-id="<?= htmlspecialchars((string)($row['id'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-id-subs="<?= htmlspecialchars((string)($row['id_subs'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-empresa="<?= htmlspecialchars((string)($row['matriz'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-cliente="<?= htmlspecialchars((string)($row['cliente'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-nombres="<?= htmlspecialchars((string)($row['sr_nombres'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-dni="<?= htmlspecialchars((string)($row['sr_dni'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-estado="<?= htmlspecialchars((string)($row['sr_estado'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-total-dias="<?= htmlspecialchars((string)($row['sr_total_dias'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-monto-diario="<?= htmlspecialchars((string)($row['sr_monto_diario'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-monto-total-esperado="<?= htmlspecialchars((string)($row['sr_monto_total_esperado'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-fecha-presentacion="<?= htmlspecialchars((string)($row['sr_fecha_presentacion'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-n-expediente="<?= htmlspecialchars((string)($row['sr_n_expediente'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-fecha-cobro="<?= htmlspecialchars((string)($row['sr_fecha_cobro'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-archivo-expediente="<?= htmlspecialchars((string)($row['sr_archivo_expediente'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-tiene-observacion="<?= htmlspecialchars((string)($row['sr_tiene_observacion'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-dias-subsanacion="<?= htmlspecialchars((string)($row['sr_dias_subsanacion'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-motivo-observacion="<?= htmlspecialchars((string)($row['sr_motivo_observacion'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-fecha-limite-subsanacion="<?= htmlspecialchars((string)($row['sr_fecha_limite_subsanacion'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-archivo-observacion="<?= htmlspecialchars((string)($row['sr_archivo_observacion'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-monto-pagado="<?= htmlspecialchars((string)($row['sr_monto_pagado'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-archivo-voucher="<?= htmlspecialchars((string)($row['sr_archivo_voucher'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                data-col-confirmado-tesoreria="<?= htmlspecialchars((string)($row['sr_confirmado_tesoreria'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                <td class="text-center align-middle small text-secondary fw-bold"><?= htmlspecialchars($row['id'] ?? '', ENT_QUOTES, 'UTF-8') ?></td>
+                                <td class="text-center align-middle text-secondary fw-bold"><?= htmlspecialchars($row['matriz'] ?? '', ENT_QUOTES, 'UTF-8') ?></td>
+                                <td class="text-center fw-bold text-secondary"><?= htmlspecialchars($row['cliente'] ?? '', ENT_QUOTES, 'UTF-8') ?></td>
+                                <td class="text-center align-middle text-secondary fw-bold"><?= htmlspecialchars($row['nombres'] ?? '', ENT_QUOTES, 'UTF-8') ?></td>
+                                <td class="text-center">
+                                    <span class="fs-6 fw-bold">
+                                        <code><?= htmlspecialchars($row['DNI'] ?? '', ENT_QUOTES, 'UTF-8') ?></code>
+                                    </span>
+                                </td>
+                                <td class="text-center">
+                                    <span class="badge bg-success-subtle text-secondary border border-primary-subtle px-3 py-2 rounded-pill fw-bold">
+                                        <?= $totalDias ?> días
+                                    </span>
+                                </td>
+                                <td class="text-center fw-bold text-secondary">S/ <?= number_format($montoDiario, 2) ?></td>
+                                <td class="text-center fw-bold text-dark">S/ <?= number_format($montoTotal, 2) ?></td>
+                                <td class="text-center pe-4">
+                                    <a href="procedimientos/generar_pdf_subsidio.php?id=<?= (int)$row['id'] ?>" 
+                                       target="_blank" 
+                                       class="btn btn-danger btn-sm px-3 shadow-sm rounded-pill fw-semibold py-2"
+                                       title="Generar PDF">
+                                        <i class="bi bi-file-earmark-pdf"></i> Generar PDF
+                                    </a>
+                                </td>
+                            </tr>
+                    <?php
+                        }
+                    }
+                    ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<?php include_once "includes/footer.php"; ?>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.6/js/dataTables.bootstrap5.min.js"></script>
+
+<script>
+    function escaparHtmlExcel(texto) {
+        return String(texto ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function normalizarEstado(estado) {
+        return String(estado ?? '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim();
+    }
+
+    $(document).ready(function() {
+        var table = $('#tablaInventario').DataTable({
+            "paging": false,
+            "pageLength": 10,
+            "lengthChange": false,
+            "ordering": false,
+            "info": false,
+            "searching": true,
+            "language": {
+                "paginate": { "previous": "Anterior", "next": "Siguiente" },
+                "info": "Mostrando _START_ a _END_ de _TOTAL_ registros",
+                "search": "Buscar:",
+                "zeroRecords": "No se encontraron registros"
+            }
+        });
+
+        $('#searchInput').on('keyup', function() {
+            table.search(this.value).draw();
+        });
+
+        const matrizSelect = $('#matriz');
+        const clienteSelect = $('#cliente');
+
+        matrizSelect.on('change', function() {
+            var val = $(this).val();
+            if (val !== "") {
+                clienteSelect.val("").prop('disabled', true);
+            } else {
+                clienteSelect.prop('disabled', false);
+            }
+            table.column(0).search(val === "all" || val === "" ? "" : $("option:selected", this).text()).draw();
+        });
+
+        clienteSelect.on('change', function() {
+            var val = $(this).val();
+            if (val !== "") {
+                matrizSelect.val("").prop('disabled', true);
+            } else {
+                matrizSelect.prop('disabled', false);
+            }
+            table.column(1).search(val === "" ? "" : $("option:selected", this).text()).draw();
+        });
+
+        $('#resetFiltro').on('click', function() {
+            $('#filtroForm')[0].reset();
+            matrizSelect.prop('disabled', false);
+            clienteSelect.prop('disabled', false);
+            table.search('').columns().search('').draw();
+        });
+
+        $('#descargarExcelSubsidio').on('click', function() {
+            const filas = table.rows({ search: 'applied' }).nodes();
+
+            if (!filas || filas.length === 0) {
+                alert('No hay registros para exportar.');
+                return;
+            }
+
+            const columnasBd = [
+                { key: 'ID', attr: 'data-col-id', align: 'center', formato: 'entero' },
+                { key: 'ID Subs', attr: 'data-col-id-subs', align: 'center', formato: 'entero' },
+                { key: 'Empresa', attr: 'data-col-empresa', align: 'left', formato: 'general' },
+                { key: 'Cliente', attr: 'data-col-cliente', align: 'left', formato: 'general' },
+                { key: 'Nombres', attr: 'data-col-nombres', align: 'left', formato: 'general' },
+                { key: 'DNI', attr: 'data-col-dni', align: 'center', formato: 'texto' },
+                { key: 'Estado', attr: 'data-col-estado', align: 'center', formato: 'general' },
+                { key: 'Total Días', attr: 'data-col-total-dias', align: 'right', formato: 'entero' },
+                { key: 'Monto Diario', attr: 'data-col-monto-diario', align: 'right', formato: 'decimal' },
+                { key: 'Monto Total Esperado', attr: 'data-col-monto-total-esperado', align: 'right', formato: 'decimal' },
+                { key: 'Fecha de Presentación', attr: 'data-col-fecha-presentacion', align: 'center', formato: 'texto' },
+                { key: 'N° Expediente', attr: 'data-col-n-expediente', align: 'center', formato: 'texto' },
+                { key: 'Fecha de Cobro', attr: 'data-col-fecha-cobro', align: 'center', formato: 'texto' },
+                { key: 'Archivo del Expediente', attr: 'data-col-archivo-expediente', align: 'left', formato: 'general' },
+                { key: 'Tiene Observación', attr: 'data-col-tiene-observacion', align: 'center', formato: 'general' },
+                { key: 'Días de Subsanación', attr: 'data-col-dias-subsanacion', align: 'right', formato: 'entero' },
+                { key: 'Motivo de Observación', attr: 'data-col-motivo-observacion', align: 'left', formato: 'general' },
+                { key: 'Fecha Límite de Subsanación', attr: 'data-col-fecha-limite-subsanacion', align: 'center', formato: 'texto' },
+                { key: 'Archivo de Observación', attr: 'data-col-archivo-observacion', align: 'left', formato: 'general' },
+                { key: 'Monto Pagado', attr: 'data-col-monto-pagado', align: 'right', formato: 'decimal' },
+                { key: 'Archivo del Voucher', attr: 'data-col-archivo-voucher', align: 'left', formato: 'general' },
+                { key: 'Confirmado por Tesorería', attr: 'data-col-confirmado-tesoreria', align: 'center', formato: 'general' }
+            ];
+
+            const fechaHoy = new Date().toISOString().slice(0, 10);
+
+            let thHtml = '';
+            columnasBd.forEach(function(col) {
+                thHtml += `<th style="background-color:#111827; color:#ffffff; font-weight:bold; text-align:center; vertical-align:middle; padding:8px 10px; border:1px solid #111827; height:32px; white-space:nowrap;">${escaparHtmlExcel(col.key)}</th>`;
+            });
+
+            let bodyHtml = '';
+            $(filas).each(function(idx) {
+                const $fila = $(this);
+                const esConciliacion = normalizarEstado($fila.attr('data-col-estado')) === 'conciliacion';
+                const bgFila = esConciliacion ? '#d1e7dd' : (idx % 2 === 0 ? '#ffffff' : '#f8fafc');
+                const colorTexto = esConciliacion ? '#0f5132' : '#1e293b';
+
+                bodyHtml += `<tr style="background-color:${bgFila}; color:${colorTexto}; height:24px;">`;
+                columnasBd.forEach(function(col) {
+                    const rawVal = String($fila.attr(col.attr) ?? '').trim();
+                    let valorMostrar = rawVal;
+                    const estilos = [
+                        `background-color:${bgFila}`,
+                        `color:${colorTexto}`,
+                        `text-align:${col.align}`,
+                        'vertical-align:middle',
+                        'padding:5px 8px',
+                        'border:1px solid #cbd5e1'
+                    ];
+
+                    if (col.formato === 'texto') {
+                        estilos.push("mso-number-format:'\\@'");
+                    } else if (col.formato === 'decimal' && rawVal !== '' && !isNaN(Number(rawVal))) {
+                        valorMostrar = Number(rawVal).toFixed(2);
+                        estilos.push("mso-number-format:'0.00'");
+                    } else if (col.formato === 'entero' && rawVal !== '' && !isNaN(Number(rawVal))) {
+                        valorMostrar = String(parseInt(rawVal, 10));
+                        estilos.push("mso-number-format:'0'");
+                    }
+
+                    bodyHtml += `<td style="${estilos.join('; ')};">${escaparHtmlExcel(valorMostrar)}</td>`;
+                });
+                bodyHtml += '</tr>';
+            });
+
+            const tablaHtml = `
+                <html xmlns:o="urn:schemas-microsoft-com:office:office"
+                      xmlns:x="urn:schemas-microsoft-com:office:excel"
+                      xmlns="http://www.w3.org/TR/REC-html40">
+                <head>
+                    <meta charset="UTF-8">
+                    <style>
+                        table { border-collapse: collapse; font-family: Calibri, Arial, sans-serif; font-size: 11pt; }
+                    </style>
+                </head>
+                <body>
+                <table>
+                    <thead>
+                        <tr>
+                            <th colspan="${columnasBd.length}" style="background-color:#4c1d95; color:#ffffff; font-size:14pt; font-weight:bold; text-align:left; padding:10px 12px; border:1px solid #4c1d95; height:36px;">
+                                REPORTE DE SUBSIDIOS — Generado el ${escaparHtmlExcel(fechaHoy)}
+                            </th>
+                        </tr>
+                        <tr style="height:32px;">
+                            ${thHtml}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${bodyHtml}
+                    </tbody>
+                </table>
+                </body>
+                </html>
+            `;
+
+            const blob = new Blob(['\ufeff', tablaHtml], {
+                type: 'application/vnd.ms-excel;charset=utf-8;'
+            });
+            const url = URL.createObjectURL(blob);
+            const enlace = document.createElement('a');
+            enlace.href = url;
+            enlace.download = 'Reporte_Subsidios_' + fechaHoy + '.xls';
+            document.body.appendChild(enlace);
+            enlace.click();
+            document.body.removeChild(enlace);
+            URL.revokeObjectURL(url);
+        });
+    });
+</script>
+</body>
+</html>
+
+
