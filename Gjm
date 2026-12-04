@@ -1,0 +1,1501 @@
+<?php
+session_start();
+include "../conexion.php";
+include "includes/headerSub.php";
+
+
+function construirGruposSubsidiosConsecutivos(mysqli $conn, bool $tieneColEstado): array
+{
+    $mapa = [];
+    $selectEstado = $tieneColEstado ? ", COALESCE(NULLIF(TRIM(s.estado), ''), 'notificado por planillas') AS estado" : ", 'notificado por planillas' AS estado";
+
+    $sql = "SELECT
+                s.id_subs,
+                s.numdocumento,
+                s.fecha_inicio,
+                s.fecha_fin
+                {$selectEstado},
+                MAX(CASE WHEN sr.monto_pagado IS NOT NULL AND sr.monto_pagado > 0 THEN 1 ELSE 0 END) AS tiene_pago
+            FROM subsidios s
+            LEFT JOIN sub_reporte sr ON sr.id_subs = s.id_subs
+            GROUP BY s.id_subs, s.numdocumento, s.fecha_inicio, s.fecha_fin" . ($tieneColEstado ? ", s.estado" : "") . "
+            ORDER BY s.numdocumento ASC, s.fecha_inicio ASC, s.fecha_fin ASC, s.id_subs ASC";
+
+    $res = $conn->query($sql);
+    if (!$res) {
+        return $mapa;
+    }
+
+    $porTrabajador = [];
+    while ($r = $res->fetch_assoc()) {
+        $dni = trim((string)($r['numdocumento'] ?? ''));
+        $claveTrabajador = $dni !== '' ? 'dni_' . $dni : 'solo_' . (int)$r['id_subs'];
+        $porTrabajador[$claveTrabajador][] = $r;
+    }
+
+    foreach ($porTrabajador as $filas) {
+        if (count($filas) === 1) {
+            $unico = $filas[0];
+            $idUnico = (int)$unico['id_subs'];
+            $mapa[$idUnico] = [
+                'ids_grupo' => (string)$idUnico,
+                'estado'    => strtolower(trim((string)$unico['estado'])),
+                'pago'      => (int)$unico['tiene_pago']
+            ];
+            continue;
+        }
+
+        // Agrupar filas consecutivas o con <= 1 día de diferencia
+        $clusters = [];
+        $clusterActual = [$filas[0]];
+        $maxFinTs = strtotime((string)$filas[0]['fecha_fin']);
+
+        for ($i = 1; $i < count($filas); $i++) {
+            $actual = $filas[$i];
+            $iniActualTs = strtotime((string)$actual['fecha_inicio']);
+            $finActualTs = strtotime((string)$actual['fecha_fin']);
+
+            $diffDias = ($maxFinTs !== false && $iniActualTs !== false)
+                ? (int)round(($iniActualTs - $maxFinTs) / 86400)
+                : 999;
+
+            if ($diffDias <= 1) {
+                $clusterActual[] = $actual;
+                if ($finActualTs !== false && ($maxFinTs === false || $finActualTs > $maxFinTs)) {
+                    $maxFinTs = $finActualTs;
+                }
+            } else {
+                $clusters[] = $clusterActual;
+                $clusterActual = [$actual];
+                $maxFinTs = $finActualTs;
+            }
+        }
+        $clusters[] = $clusterActual;
+
+        foreach ($clusters as $cluster) {
+            $idsList = [];
+            $estadoCluster = 'notificado por planillas';
+            $pagoCluster = 0;
+
+            foreach ($cluster as $item) {
+                $idsList[] = (int)$item['id_subs'];
+                $estItem = strtolower(trim((string)$item['estado']));
+                if ($estItem !== '' && $estItem !== 'notificado por planillas') {
+                    $estadoCluster = $estItem;
+                }
+                if ((int)$item['tiene_pago'] === 1) {
+                    $pagoCluster = 1;
+                }
+            }
+
+            $idsList = array_values(array_unique($idsList));
+            sort($idsList);
+            $idsGrupoStr = implode(',', $idsList);
+
+            foreach ($idsList as $idMiembro) {
+                $mapa[$idMiembro] = [
+                    'ids_grupo' => $idsGrupoStr,
+                    'estado'    => $estadoCluster,
+                    'pago'      => $pagoCluster
+                ];
+            }
+        }
+    }
+
+    return $mapa;
+}
+?>
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Agrupar Subsidios</title>
+
+    <style>
+        .modal.fade:not(.show) {
+            display: none !important;
+        }
+
+        .timeline-steps {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            position: relative;
+            min-width: 280px;
+            padding: 5px 0;
+        }
+        .timeline-steps::before {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 15px;
+            right: 15px;
+            height: 3px;
+            background: #e9ecef;
+            transform: translateY(-50%);
+            z-index: 1;
+        }
+        .timeline-step {
+            position: relative;
+            z-index: 2;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background: transparent;
+            border: none;
+            padding: 0;
+            cursor: pointer;
+        }
+        .timeline-step .circle {
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            background-color: #6c757d;
+            color: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            font-weight: bold;
+            transition: all 0.3s ease;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .timeline-step.completed .circle {
+            background-color: #198754; 
+        }
+        .timeline-step.active .circle {
+            background-color: #0d6efd; 
+            transform: scale(1.1);
+            box-shadow: 0 0 0 4px rgba(13, 110, 253, 0.25);
+        }
+        .timeline-step .label {
+            font-size: 10px;
+            margin-top: 4px;
+            color: #6c757d;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        .timeline-step.active .label {
+            color: #0d6efd;
+        }
+        .timeline-step.completed .label {
+            color: #198754;
+        }
+    </style>
+</head>
+<body>
+    
+<div class="container-fluid px-4 py-4" style="background-color: #eaebec; min-height: 90vh;">
+    
+    <!-- Encabezado -->
+    <div class="card border-0 shadow-sm rounded-4 mb-2 p-1 bg-white border-start border-secondary border-4">
+        <div>
+            <h3 class="fw-bold text-purple mb-1 text-center" style='color: #8527c4;'>AGRUPACIÓN DE SUBSIDIOS</h3>
+        </div>
+    </div>
+
+    <!-- Filtros -->
+    <div class="card border-0 shadow-sm rounded-4 mb-4 p-4 bg-white">
+        <form id="filtroForm">
+            <div class="row align-items-end g-3">
+                <div class="col-md-4">
+                    <label for="cliente" class="form-label text-secondary fw-bold small">Filtro por Cliente</label>
+                    <select id="cliente" name="cliente" class="form-select shadow-none border-light bg-light py-2 rounded-3">
+                        <option value="">Selecciona una opción</option>
+                        <?php
+                        $query_cli2 = "SELECT cli_iId, cli_vcRazonSocial FROM cliente WHERE cli_iId NOT IN (2, 3, 7, 8, 11, 16, 17, 18)";
+                        $result_cli2 = $conn ? $conn->query($query_cli2) : false;
+                        if ($result_cli2 && $result_cli2->num_rows > 0) {
+                            while ($row_cli2 = $result_cli2->fetch_assoc()) {
+                                echo '<option value="' . htmlspecialchars($row_cli2['cli_vcRazonSocial']) . '">' . htmlspecialchars($row_cli2['cli_vcRazonSocial']) . '</option>';
+                            }
+                        }
+                        ?>
+                        <option value="ALTOMAYO PERU S.A.C.">ALTOMAYO PERU S.A.C.</option>
+                    </select>
+                </div>
+                
+                <div class="col-md-4">
+                    <label for="trabajador" class="form-label text-secondary fw-bold small">Filtro por Trabajador</label>
+                    <select id="trabajador" name="trabajador" class="form-select shadow-none border-light bg-light py-2 rounded-3">
+                        <option value="">Selecciona una opción</option>
+                        <?php
+                        $query_tra = "SELECT nombre_trabajador FROM subsidios WHERE nombre_trabajador IS NOT NULL GROUP BY nombre_trabajador ORDER BY nombre_trabajador ASC";
+                        $result_tra = $conn ? $conn->query($query_tra) : false;
+                        if ($result_tra && $result_tra->num_rows > 0) {
+                            while ($row_tra = $result_tra->fetch_assoc()) {
+                                echo '<option value="' . htmlspecialchars($row_tra['nombre_trabajador']) . '">' . htmlspecialchars($row_tra['nombre_trabajador']) . '</option>';
+                            }
+                        }
+                        ?>
+                    </select>
+                </div>
+
+                <div class="col-md-2 text-md-end">
+                    <button type="button" class="btn btn-outline-dark px-4 shadow-sm w-100 rounded-3 py-2 fw-semibold" id="resetFiltro">
+                        <i class="fas fa-eraser me-1"></i> Limpiar
+                    </button>
+                </div>
+                
+                <div class="col-md-2 text-md-end">
+                    <button type="button" id="descargarExcel" class="btn btn-success shadow-sm px-4 rounded-3 text-white fw-semibold py-2">
+                        <i class="fas fa-file-excel me-2"></i> Exportar Excel
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+
+    <!-- Tabla -->
+    <div class="card border-0 shadow-sm rounded-4 p-4 bg-white">
+        <div class="table-responsive">
+            <table class="table table-striped table-bordered table-hover align-middle mb-0" id="tablaInventario">
+                <thead class="text-muted small text-uppercase bg-light sticky-top">
+                    <tr>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px; border-radius: 7px 0 0 0px; width: 3%;">ID</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px; width: 14%;">Matriz</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px; width: 14%;">Cliente</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px; width: 16%;">Nombre Trabajador</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px; width: 7%;">DNI</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px; width: 9%;">Fechas</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px; width: 8%;">Total Días</th>
+                        <th class="text-center py-3 fw-bold" style="background-color: #000000; color: white; height: 40px; border-radius: 0 7px 7px 0; width: 29%;">Flujo del Subsidio</th>
+                    </tr>
+                </thead>
+                <tbody class="border-top-0">
+                    <?php
+                    $tieneColEstado = false;
+                    $checkCol = @mysqli_query($conn, "SHOW COLUMNS FROM subsidios LIKE 'estado'");
+                    if ($checkCol && mysqli_num_rows($checkCol) > 0) {
+                        $tieneColEstado = true;
+                    }
+
+                    $mapaGrupos = ($conn instanceof mysqli)
+                        ? construirGruposSubsidiosConsecutivos($conn, $tieneColEstado)
+                        : [];
+
+                    $selectEstado = $tieneColEstado ? "s.estado," : "";
+
+                    $query = "SELECT 
+                                    s.id_subs,
+                                    COALESCE(MIN(rel.matriz), s.empresa) AS matriz,
+                                    COALESCE(MIN(rel.cliente), s.cliente, '') AS cliente,
+                                    s.nombre_trabajador,
+                                    s.numdocumento,
+                                    s.fecha_inicio,
+                                    s.fecha_fin,
+                                    {$selectEstado}
+                                    totales.total_dias_trabajador AS total_dias,
+                                    COALESCE(MAX(sr.tiene_pago_registrado), 0) AS tiene_pago_registrado
+                              FROM subsidios s
+                              LEFT JOIN (
+                                  SELECT DISTINCT
+                                      cl.cli_vcRazonSocial AS matriz,
+                                      cli.cli_vcRazonSocial AS cliente
+                                  FROM cliente AS cli
+                                  INNER JOIN contrato AS c ON c.cli_iId = cli.cli_iId
+                                  INNER JOIN contrato_empresa AS cem ON cem.con_iId = c.con_iId
+                                  INNER JOIN cliente AS cl ON cl.cli_iId = cem.cli_iId
+                              ) rel ON (rel.matriz = s.empresa OR rel.cliente = s.empresa OR rel.cliente = s.cliente)
+                              INNER JOIN (
+                                  SELECT 
+                                      numdocumento,
+                                      SUM(DATEDIFF(fecha_fin, fecha_inicio) + 1) AS total_dias_trabajador
+                                  FROM subsidios
+                                  GROUP BY numdocumento
+                              ) totales ON s.numdocumento = totales.numdocumento
+                              LEFT JOIN (
+                                  SELECT
+                                      id_subs,
+                                      MAX(CASE WHEN monto_pagado IS NOT NULL AND monto_pagado > 0 THEN 1 ELSE 0 END) AS tiene_pago_registrado
+                                  FROM sub_reporte
+                                  GROUP BY id_subs
+                              ) sr ON sr.id_subs = s.id_subs
+                              GROUP BY
+                                  s.id_subs,
+                                  s.empresa,
+                                  s.cliente,
+                                  s.nombre_trabajador,
+                                  s.numdocumento,
+                                  s.fecha_inicio,
+                                  s.fecha_fin,
+                                  " . ($tieneColEstado ? "s.estado," : "") . "
+                                  totales.total_dias_trabajador
+                              ORDER BY s.id_subs DESC";
+
+                    $tieneFilas = false;
+                    $errorSql = "";
+
+                    try {
+                        $query_run = mysqli_query($conn, $query);
+                        if ($query_run && mysqli_num_rows($query_run) > 0) {
+                            $tieneFilas = true;
+                            while ($dni = mysqli_fetch_assoc($query_run)) {
+                                $idActual = (int)($dni['id_subs'] ?? 0);
+                                $infoGrupo = $mapaGrupos[$idActual] ?? null;
+
+                                $idsGrupo = $infoGrupo['ids_grupo'] ?? (string)$idActual;
+                                $estadoActual = strtolower(trim($infoGrupo['estado'] ?? ($dni['estado'] ?? 'notificado por planillas')));
+                                $tienePagoRegistrado = isset($infoGrupo['pago'])
+                                    ? (int)$infoGrupo['pago']
+                                    : (int)($dni['tiene_pago_registrado'] ?? 0);
+
+                                $pasos = [
+                                    'notificado por planillas',
+                                    'en tramite',
+                                    'observado',
+                                    'registro de pago',
+                                    'conciliacion'
+                                ];
+                                $etiquetas = [
+                                    'notificado por planillas' => 'Notificado por Planillas',
+                                    'en tramite' => 'En trámite',
+                                    'observado' => 'Observado',
+                                    'registro de pago' => 'Registro de pago',
+                                    'conciliacion' => 'Conciliación'
+                                ];
+                                $modales = [
+                                    'notificado por planillas' => '#Notificado por Planillas',
+                                    'en tramite' => '#modalEnTramite',
+                                    'observado' => '#exampleModalToggle',
+                                    'registro de pago' => '#modalRegistroPago',
+                                    'conciliacion' => '#modalConciliacion'
+                                ];
+
+                                $indiceActual = array_search($estadoActual, $pasos);
+                                if ($indiceActual === false) {
+                                    $indiceActual = 0;
+                                }
+                    ?>
+                                <tr>
+                                    <td class="text-center text-secondary small"><?= htmlspecialchars($dni['id_subs'] ?? '') ?></td>
+                                    <td class="text-center text-secondary small"><?= htmlspecialchars($dni['matriz'] ?? '') ?></td>
+                                    <td class="text-center text-secondary small"><?= htmlspecialchars($dni['cliente'] ?? '') ?></td>
+                                    <td class="text-center text-secondary fw-bold small"><?= htmlspecialchars($dni['nombre_trabajador'] ?? '') ?></td>
+                                    <td class="text-center">
+                                        <span class="fs-6 fw-bold">
+                                            <code><?= htmlspecialchars($dni['numdocumento'] ?? '') ?></code>
+                                        </span>
+                                    </td>
+                                    <td class="text-center">
+                                        <span class="text-secondary fw-bold small">
+                                            Inicio: <code><?= htmlspecialchars($dni['fecha_inicio'] ?? '') ?></code><br>
+                                            Fin: <code><?= htmlspecialchars($dni['fecha_fin'] ?? '') ?></code>
+                                        </span>
+                                    </td>
+                                    <td class="text-center">
+                                        <span class="badge bg-success-subtle text-secondary border border-secondary-subtle px-3 py-2 rounded-pill fw-bold">
+                                            <?= htmlspecialchars($dni['total_dias'] ?? 0) ?> días
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <div class="timeline-steps"
+                                             data-id="<?= htmlspecialchars($dni['id_subs'] ?? '') ?>"
+                                             data-ids-grupo="<?= htmlspecialchars($idsGrupo) ?>">
+                                            <?php foreach ($pasos as $index => $paso): 
+                                                $claseEstado = "";
+                                                if ($index < $indiceActual) {
+                                                    $claseEstado = "completed";
+                                                } elseif ($index === $indiceActual) {
+                                                    $claseEstado = "active";
+                                                }
+                                            ?>
+                                                <button type="button"
+                                                        class="timeline-step <?= $claseEstado ?>"
+                                                        data-paso="<?= htmlspecialchars($paso) ?>"
+                                                        data-index="<?= $index ?>"
+                                                        data-actual="<?= $indiceActual ?>"
+                                                        data-id-subs="<?= htmlspecialchars($dni['id_subs'] ?? '') ?>"
+                                                        data-ids-grupo="<?= htmlspecialchars($idsGrupo) ?>"
+                                                        data-trabajador="<?= htmlspecialchars($dni['nombre_trabajador'] ?? '') ?>"
+                                                        data-dias="<?= htmlspecialchars($dni['total_dias'] ?? 0) ?>"
+                                                        data-tiene-pago-registrado="<?= $tienePagoRegistrado ?>"
+                                                        data-target-modal="<?= $modales[$paso] ?>"
+                                                        title="<?= htmlspecialchars($etiquetas[$paso]) ?>">
+                                                    <div class="circle">
+                                                        <?php if ($index < $indiceActual): ?>
+                                                            <i class="bi bi-check-lg"></i>
+                                                        <?php elseif ($index === $indiceActual): ?>
+                                                            <i class="bi bi-dot"></i>
+                                                        <?php else: ?>
+                                                            <?= $index + 1 ?>
+                                                        <?php endif; ?>
+                                                    </div>
+                                                    <span class="label"><?= htmlspecialchars($etiquetas[$paso]) ?></span>
+                                                </button>
+                                            <?php endforeach; ?>
+                                        </div>
+                                    </td>
+                                </tr>
+                    <?php
+                            }
+                        } elseif (!$query_run) {
+                            $errorSql = mysqli_error($conn);
+                        }
+                    } catch (Throwable $e) {
+                        $errorSql = $e->getMessage();
+                    }
+
+                    if (!$tieneFilas) {
+                        if (!empty($errorSql)) {
+                            echo '<tr><td colspan="8" class="text-center py-4 text-danger fw-semibold">Error en la consulta de subsidios: ' . htmlspecialchars($errorSql) . '</td></tr>';
+                        } else {
+                            echo '<tr><td colspan="8" class="text-center py-5 text-muted fst-italic">No se encontraron registros de subsidios activos</td></tr>';
+                        }
+                    }
+                    ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Modal En trámite -->
+<div class="modal fade" id="modalEnTramite" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header bg-info text-white py-3 px-4">
+                <h5 class="modal-title fs-6 fw-bold">En trámite</h5>
+                <button type="button" class="btn-close btn-close-white shadow-none" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form id="formEnTramite" method="POST" enctype="multipart/form-data">
+                <div class="modal-body p-4">
+                    <input type="hidden" name="id_subs" class="input-id-subs">
+                    <input type="hidden" name="ids_grupo" class="input-ids-grupo">
+
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-secondary">Fecha de presentación:</label>
+                        <input type="date" name="fechaPresentacion" class="form-control" required>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-secondary">N° Expediente:</label>
+                        <input type="text" name="numExpediente" class="form-control" required>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-secondary">Archivo adjunto (PDF, PNG, JPG):</label>
+                        <input class="form-control" type="file" name="archivo" accept=".pdf, .png, .jpg" required>
+                    </div> 
+                </div>
+                <div class="modal-footer bg-light py-2 px-4 border-0">
+                    <button type="button" class="btn btn-secondary btn-sm rounded-pill px-3" data-bs-dismiss="modal">Cerrar</button>
+                    <button type="submit" id="btnGuardarEnTramite" class="btn btn-info btn-sm rounded-pill px-3 text-white">Continuar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Modal Observado -->
+<div class="modal fade" id="exampleModalToggle" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header bg-success text-white py-3 px-4">
+                <h5 class="modal-title"><i class="bi bi-exclamation-diamond"></i> Observación</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4 text-center bg-white">
+                <input type="hidden" class="input-id-subs">
+                <input type="hidden" class="input-ids-grupo">
+                <p class="fs-5 fw-bold text-dark mb-0">
+                    ¿Tiene Alguna Observación Sobre el Subsidio?
+                </p>
+            </div>
+            <div class="modal-footer d-flex justify-content-between">
+                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3" data-bs-dismiss="modal">Salir</button>
+                <div>
+                    <button type="button" id="btnObservadoNo" class="btn btn-secondary btn-sm rounded-pill px-3">No</button>
+                    <button type="button" id="btnObservadoSi" class="btn btn-success btn-sm rounded-pill px-3" data-bs-target="#exampleModalToggle2" data-bs-toggle="modal">Sí</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="exampleModalToggle2" aria-hidden="true" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header bg-success text-white py-3 px-4">
+                <h5 class="modal-title"><i class="bi bi-pencil-square"></i> Subsanar Subsidio</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form id="formSubsanarSubsidio" method="POST" enctype="multipart/form-data">
+                <div class="modal-body p-4">
+                    <input type="hidden" name="id_subs" class="input-id-subs">
+                    <input type="hidden" name="ids_grupo" class="input-ids-grupo">
+
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-secondary">Días para Subsanación:</label>
+                        <input type="number" name="diasSubsanacion" class="form-control" min="1" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-secondary">Motivo:</label>
+                        <textarea class="form-control" name="motivoObservacion" rows="2" required></textarea>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-secondary">Archivo adjunto (PDF, PNG, JPG):</label>
+                        <input class="form-control" type="file" name="archivo" accept=".pdf, .png, .jpg" required>
+                    </div> 
+                </div>
+                <div class="modal-footer d-flex justify-content-between">
+                    <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3" data-bs-target="#exampleModalToggle" data-bs-toggle="modal">Volver</button>
+                    <div>
+                        <button type="button" class="btn btn-secondary btn-sm rounded-pill px-3" data-bs-dismiss="modal">Cancelar</button>
+                        <button type="submit" class="btn btn-success btn-sm rounded-pill px-3">Continuar</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Modal Registro de pago -->
+<div class="modal fade" id="modalRegistroPago" tabindex="-1" aria-hidden="true"> 
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header bg-success text-white py-3 px-4">
+                <h5 class="modal-title fs-6 fw-bold">Registro de pago</h5>
+                <button type="button" class="btn-close btn-close-white shadow-none" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form id="formRegistroPago" method="POST" enctype="multipart/form-data">
+                <div class="modal-body p-4">
+                    <input type="hidden" name="id_subs" class="input-id-subs">
+                    <input type="hidden" name="ids_grupo" class="input-ids-grupo">
+
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-secondary">Fecha de cobro:</label>
+                        <input type="date" name="fechaCobro" class="form-control" required>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-secondary">Monto pagado por EsSalud:</label>
+                        <input type="number" step="0.01" min="0" name="monto" class="form-control" required>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-secondary">Archivo adjunto (voucher):</label>
+                        <input class="form-control" type="file" name="voucher" accept=".pdf, .png, .jpg" required>
+                    </div> 
+                </div>
+                <div class="modal-footer bg-light py-2 px-4 border-0">
+                    <button type="button" class="btn btn-secondary btn-sm rounded-pill px-3" data-bs-dismiss="modal">Cerrar</button>
+                    <button type="submit" class="btn btn-success btn-sm rounded-pill px-3">Continuar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!--  Modal Conciliación -->
+<div class="modal fade" id="modalConciliacion" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header bg-dark text-white py-3 px-4">
+                <h5 class="modal-title fw-bold fs-6">
+                    <i class="fas fa-info-circle me-2"></i> Tesorería - Conciliacion
+                </h5>
+                <button type="button" class="btn-close btn-close-white shadow-none" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4 text-center bg-white">
+                <input type="hidden" class="input-id-subs">
+                <input type="hidden" class="input-ids-grupo">
+                <p class="fs-6 text-dark mb-0">
+                   Por favor, confirmar si el pago fue realizado a la cuenta bancaria correspondiente y si la transacción quedó registrada correctamente.
+                </p>
+            </div>
+            <div class="modal-footer bg-light py-3 px-4 justify-content-center border-0">
+                <button type="button" class="btn btn-outline-secondary px-4 rounded-pill py-2" data-bs-dismiss="modal">Pendiente</button>
+                <button type="button" id="btnContinuarConciliacion" class="btn btn-dark px-4 rounded-pill shadow-sm py-2 fw-semibold">Realizado</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<?php include_once "includes/footer.php"; ?>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.6/js/dataTables.bootstrap5.min.js"></script>
+
+<script>
+    $(document).ready(function() {
+        let subsidioActivo = {
+            idSubs: null,
+            idsGrupo: '',
+            indexActual: 0,
+            estadoActual: 'notificado por planillas'
+        };
+
+        var table = $('#tablaInventario').DataTable({
+            "paging": true,
+            "pageLength": 10,
+            "lengthChange": false,
+            "ordering": false,
+            "info": false,
+            "searching": true,
+            "language": {
+                "paginate": { "previous": "Anterior", "next": "Siguiente" },
+                "info": "Mostrando _START_ a _END_ de _TOTAL_ registros",
+                "search": "Buscar:",
+                "zeroRecords": "No se encontraron registros"
+            }
+        });
+
+        function asignarIdSubsModales(idSubs, idsGrupo = '') {
+            const grupoFinal = idsGrupo || String(idSubs || '');
+            $('.input-id-subs').val(idSubs);
+            $('.input-ids-grupo').val(grupoFinal);
+            $('.modal').attr('data-id-subs', idSubs).attr('data-ids-grupo', grupoFinal);
+        }
+
+        function enviarActualizacionEstado(idSubs, nuevoEstado, mensajeConfirmacion = null, payloadExtra = null, idsGrupo = '') {
+            if (!idSubs) {
+                alert('No se identificó el subsidio seleccionado.');
+                return;
+            }
+
+            if (mensajeConfirmacion && !confirm(mensajeConfirmacion)) {
+                return;
+            }
+
+            const formData = payloadExtra instanceof FormData ? payloadExtra : new FormData();
+            const grupoFinal = formData.get('ids_grupo') || idsGrupo || String(idSubs);
+            formData.set('id_subs', idSubs);
+            formData.set('ids_grupo', grupoFinal);
+            formData.set('nuevo_estado', nuevoEstado);
+
+            fetch('procedimientos/subsidios_controller.php', {
+                method: 'POST',
+                body: formData
+            })
+            .then(async response => {
+                if (response.ok) {
+                    window.location.reload();
+                } else {
+                    const errorTexto = await response.text();
+                    alert('No se pudo actualizar el estado en el servidor: ' + errorTexto);
+                }
+            })
+            .catch(() => {
+                alert('Error de conexión al intentar guardar el cambio de estado.');
+            });
+        }
+
+        // Control secuencial del timeline
+        $('#tablaInventario').on('click', '.timeline-step', function() {
+            const pasoDestino = $(this).data('paso');
+            const indexDestino = parseInt($(this).data('index'), 10);
+            const indexActual = parseInt($(this).data('actual'), 10);
+            const idSubs = $(this).data('id-subs');
+            const idsGrupo = ($(this).data('ids-grupo') || String(idSubs || '')).toString();
+            const trabajador = $(this).data('trabajador');
+            const dias = $(this).data('dias');
+            const tienePagoRegistrado = parseInt($(this).data('tiene-pago-registrado'), 10) === 1;
+            const targetModalSelector = $(this).data('target-modal');
+
+            const $filaTimeline = $(this).closest('.timeline-steps');
+            const estadoActualFila = ($filaTimeline.find('.timeline-step.active').data('paso') || 'notificado por planillas').toString();
+
+            if (pasoDestino === 'registro de pago' && indexDestino === indexActual) {
+                if (tienePagoRegistrado) {
+                    alert('El registro de pago ya fue completado para este subsidio.');
+                    return;
+                }
+
+                subsidioActivo = {
+                    idSubs,
+                    idsGrupo,
+                    indexActual,
+                    estadoActual: estadoActualFila
+                };
+                asignarIdSubsModales(idSubs, idsGrupo);
+                const modalPagoEl = document.querySelector('#modalRegistroPago');
+                if (modalPagoEl) {
+                    $(modalPagoEl).find('form')[0].reset();
+                    asignarIdSubsModales(idSubs, idsGrupo);
+                    $(modalPagoEl).find('.modal-body')
+                        .attr('data-id-subs', idSubs)
+                        .attr('data-ids-grupo', idsGrupo)
+                        .attr('data-trabajador', trabajador)
+                        .attr('data-dias', dias);
+                    bootstrap.Modal.getOrCreateInstance(modalPagoEl).show();
+                }
+                return;
+            }
+
+            if (indexDestino < indexActual) {
+                alert('No está permitido retroceder a un estado anterior.');
+                return;
+            }
+
+            if (indexDestino > indexActual + 1) {
+                alert('Debe completar el paso anterior antes de avanzar a este estado.');
+                return;
+            }
+
+            if (indexDestino === indexActual) {
+                alert('Este subsidio ya se encuentra en este estado.');
+                return;
+            }
+
+            subsidioActivo = {
+                idSubs,
+                idsGrupo,
+                indexActual,
+                estadoActual: estadoActualFila
+            };
+            asignarIdSubsModales(idSubs, idsGrupo);
+
+            const modalEl = document.querySelector(targetModalSelector);
+            if (modalEl) {
+                if ($(modalEl).find('form').length) {
+                    $(modalEl).find('form')[0].reset();
+                    asignarIdSubsModales(idSubs, idsGrupo);
+                }
+                $(modalEl).find('.modal-body')
+                    .attr('data-id-subs', idSubs)
+                    .attr('data-ids-grupo', idsGrupo)
+                    .attr('data-trabajador', trabajador)
+                    .attr('data-dias', dias);
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            } else {
+                enviarActualizacionEstado(
+                    idSubs,
+                    pasoDestino,
+                    `¿Desea avanzar el subsidio al estado "${pasoDestino.toUpperCase()}"?`,
+                    null,
+                    idsGrupo
+                );
+            }
+        });
+
+        $('#formEnTramite').on('submit', function(e) {
+            e.preventDefault();
+            const idSubs = $(this).find('.input-id-subs').val() || subsidioActivo.idSubs;
+            const idsGrupo = $(this).find('.input-ids-grupo').val() || subsidioActivo.idsGrupo;
+            const fd = new FormData(this);
+            fd.set('accion', 'guardar_en_tramite');
+            enviarActualizacionEstado(idSubs, 'en tramite', null, fd, idsGrupo);
+        });
+
+        $('#btnObservadoNo').on('click', function() {
+            const idSubs = $('#exampleModalToggle .input-id-subs').val() || subsidioActivo.idSubs;
+            const idsGrupo = $('#exampleModalToggle .input-ids-grupo').val() || subsidioActivo.idsGrupo;
+            const fd = new FormData();
+            fd.set('accion', 'observado_no');
+            enviarActualizacionEstado(
+                idSubs,
+                'registro de pago',
+                'Sin observación registrada. ¿Desea pasar a "REGISTRO DE PAGO"?',
+                fd,
+                idsGrupo
+            );
+        });
+
+        $('#formSubsanarSubsidio').on('submit', function(e) {
+            e.preventDefault();
+            const idSubs = $(this).find('.input-id-subs').val() || subsidioActivo.idSubs;
+            const idsGrupo = $(this).find('.input-ids-grupo').val() || subsidioActivo.idsGrupo;
+            const fd = new FormData(this);
+            fd.set('accion', 'subsanar_observado');
+            fd.set('subsanado', '1');
+            enviarActualizacionEstado(idSubs, 'en tramite', null, fd, idsGrupo);
+        });
+
+        $('#formRegistroPago').on('submit', function(e) {
+            e.preventDefault();
+            const idSubs = $(this).find('.input-id-subs').val() || subsidioActivo.idSubs;
+            const idsGrupo = $(this).find('.input-ids-grupo').val() || subsidioActivo.idsGrupo;
+            const fd = new FormData(this);
+            fd.set('accion', 'guardar_pago');
+            enviarActualizacionEstado(idSubs, 'conciliacion', null, fd, idsGrupo);
+        });
+
+        $('#btnContinuarConciliacion').on('click', function() {
+            const idSubs = $('#modalConciliacion .input-id-subs').val() || subsidioActivo.idSubs;
+            const idsGrupo = $('#modalConciliacion .input-ids-grupo').val() || subsidioActivo.idsGrupo;
+            const fd = new FormData();
+            fd.set('accion', 'confirmar_conciliacion');
+            enviarActualizacionEstado(
+                idSubs,
+                'conciliacion',
+                '¿Confirmar que el depósito fue verificado y conciliado por Tesorería?',
+                fd,
+                idsGrupo
+            );
+        });
+
+        $('#descargarExcel').on('click', function() {
+            const filas = table.rows({ search: 'applied' }).nodes();
+
+            if (!filas || filas.length === 0) {
+                alert('No hay registros para exportar.');
+                return;
+            }
+
+            let tablaHtml = `
+                <html xmlns:o="urn:schemas-microsoft-com:office:office"
+                      xmlns:x="urn:schemas-microsoft-com:office:excel"
+                      xmlns="http://www.w3.org/TR/REC-html40">
+                <head><meta charset="UTF-8"></head>
+                <body>
+                <table border="1">
+                    <thead>
+                        <tr style="background-color:#000000; color:#ffffff; font-weight:bold;">
+                            <th>ID</th>
+                            <th>Matriz</th>
+                            <th>Cliente</th>
+                            <th>Nombre Trabajador</th>
+                            <th>DNI</th>
+                            <th>Fechas</th>
+                            <th>Total Días</th>
+                            <th>Estado Actual</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+            `;
+
+            $(filas).each(function() {
+                const $celdas = $(this).find('td');
+                const id = $celdas.eq(0).text().trim();
+                const matriz = $celdas.eq(1).text().trim();
+                const cliente = $celdas.eq(2).text().trim();
+                const trabajador = $celdas.eq(3).text().trim();
+                const dni = $celdas.eq(4).text().trim();
+                const fechas = $celdas.eq(5).text().replace(/\s+/g, ' ').trim();
+                const totalDias = $celdas.eq(6).text().trim();
+                const estadoActual = $celdas.eq(7).find('.timeline-step.active .label').text().trim() || 'Notificado por Planillas';
+
+                tablaHtml += `
+                    <tr>
+                        <td>${id}</td>
+                        <td>${matriz}</td>
+                        <td>${cliente}</td>
+                        <td>${trabajador}</td>
+                        <td style="mso-number-format:'\\@';">${dni}</td>
+                        <td>${fechas}</td>
+                        <td>${totalDias}</td>
+                        <td>${estadoActual}</td>
+                    </tr>
+                `;
+            });
+
+            tablaHtml += `
+                    </tbody>
+                </table>
+                </body>
+                </html>
+            `;
+
+            const blob = new Blob(['\ufeff', tablaHtml], {
+                type: 'application/vnd.ms-excel;charset=utf-8;'
+            });
+            const url = URL.createObjectURL(blob);
+            const enlace = document.createElement('a');
+            enlace.href = url;
+            enlace.download = 'Agrupacion_Subsidios_' + new Date().toISOString().slice(0, 10) + '.xls';
+            document.body.appendChild(enlace);
+            enlace.click();
+            document.body.removeChild(enlace);
+            URL.revokeObjectURL(url);
+        });
+
+        const clienteSelect = $('#cliente');
+        const trabajadorSelect = $('#trabajador');
+
+        clienteSelect.on('change', function() {
+            var val = $(this).val();
+            if (val !== "") { 
+                trabajadorSelect.val("").prop('disabled', true); 
+            } else { 
+                trabajadorSelect.prop('disabled', false); 
+            }
+            const textoCliente = val === "all" || val === "" ? "" : $.fn.dataTable.util.escapeRegex($("option:selected", this).text().trim());
+            table.column(2).search(textoCliente ? '^' + textoCliente + '$' : '', true, false).draw();
+        });
+
+        trabajadorSelect.on('change', function() {
+            var val = $(this).val();
+            if (val !== "") { 
+                clienteSelect.val("").prop('disabled', true); 
+            } else { 
+                clienteSelect.prop('disabled', false); 
+            }
+            const textoTrabajador = val === "" ? "" : $.fn.dataTable.util.escapeRegex($("option:selected", this).text().trim());
+            table.column(3).search(textoTrabajador ? '^' + textoTrabajador + '$' : '', true, false).draw();
+        });
+
+        $('#resetFiltro').on('click', function() {
+            $('#filtroForm')[0].reset();
+            clienteSelect.prop('disabled', false);
+            trabajadorSelect.prop('disabled', false);
+            table.search('').columns().search('').draw();
+        });
+    });
+</script>
+</body>
+</html>
+
+
+
+<?php
+session_start();
+include "../../conexion.php";
+
+header('Content-Type: application/json; charset=utf-8');
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['ok' => false, 'msg' => 'Método no permitido']);
+    exit;
+}
+
+if (!$conn) {
+    http_response_code(500);
+    echo json_encode(['ok' => false, 'msg' => 'Sin conexión a la base de datos']);
+    exit;
+}
+
+function columnaExiste(mysqli $conn, string $tabla, string $columna): bool
+{
+    $tablaEsc = $conn->real_escape_string($tabla);
+    $colEsc = $conn->real_escape_string($columna);
+    $res = $conn->query("SHOW COLUMNS FROM `{$tablaEsc}` LIKE '{$colEsc}'");
+    return ($res && $res->num_rows > 0);
+}
+
+function guardarArchivoSubido(string $campoInput, string $subcarpeta): array
+{
+    if (!isset($_FILES[$campoInput]) || $_FILES[$campoInput]['error'] === UPLOAD_ERR_NO_FILE) {
+        return ['ok' => true, 'ruta' => null];
+    }
+
+    if ($_FILES[$campoInput]['error'] !== UPLOAD_ERR_OK) {
+        return ['ok' => false, 'msg' => 'Error al recibir el archivo adjunto.'];
+    }
+
+    $nombreOriginal = basename($_FILES[$campoInput]['name']);
+    $extension = strtolower(pathinfo($nombreOriginal, PATHINFO_EXTENSION));
+    $permitidas = ['pdf', 'jpg', 'jpeg', 'png', 'webp'];
+
+    if (!in_array($extension, $permitidas, true)) {
+        return ['ok' => false, 'msg' => 'Formato de archivo no permitido (usa PDF, JPG, JPEG, PNG o WEBP).'];
+    }
+
+    $dirBase = __DIR__ . '/../uploads/subsidios/' . trim($subcarpeta, '/');
+    if (!is_dir($dirBase) && !mkdir($dirBase, 0775, true)) {
+        return ['ok' => false, 'msg' => 'No se pudo crear el directorio de archivos.'];
+    }
+
+    $nombreUnico = 'sub_' . time() . '_' . bin2hex(random_bytes(4)) . '.' . $extension;
+    $rutaFisica = $dirBase . '/' . $nombreUnico;
+
+    if (!move_uploaded_file($_FILES[$campoInput]['tmp_name'], $rutaFisica)) {
+        return ['ok' => false, 'msg' => 'No se pudo guardar el archivo en el servidor.'];
+    }
+
+    return ['ok' => true, 'ruta' => 'uploads/subsidios/' . trim($subcarpeta, '/') . '/' . $nombreUnico];
+}
+
+function obtenerIdsGrupoConsecutivo(mysqli $conn, int $idSubs): array
+{
+    $ids = [$idSubs => $idSubs];
+
+    $stmtBase = $conn->prepare("SELECT numdocumento, fecha_inicio, fecha_fin FROM subsidios WHERE id_subs = ? LIMIT 1");
+    if (!$stmtBase) {
+        return [$idSubs];
+    }
+    $stmtBase->bind_param("i", $idSubs);
+    $stmtBase->execute();
+    $stmtBase->bind_result($dni, $fIniBase, $fFinBase);
+    $encontrado = $stmtBase->fetch();
+    $stmtBase->close();
+
+    if (!$encontrado || empty($dni)) {
+        return [$idSubs];
+    }
+
+    $stmtTodos = $conn->prepare("SELECT id_subs, fecha_inicio, fecha_fin FROM subsidios WHERE numdocumento = ? ORDER BY fecha_inicio ASC, fecha_fin ASC, id_subs ASC");
+    if (!$stmtTodos) {
+        return [$idSubs];
+    }
+    $stmtTodos->bind_param("s", $dni);
+    $stmtTodos->execute();
+    $stmtTodos->bind_result($rowId, $rowIni, $rowFin);
+
+    $registros = [];
+    while ($stmtTodos->fetch()) {
+        $registros[] = [
+            'id_subs' => (int)$rowId,
+            'ini_ts'  => strtotime((string)$rowIni),
+            'fin_ts'  => strtotime((string)$rowFin)
+        ];
+    }
+    $stmtTodos->close();
+
+    if (count($registros) <= 1) {
+        return [$idSubs];
+    }
+
+    // Construir clusters consecutivos (diff <= 1 día)
+    $clusters = [];
+    $actual = [$registros[0]];
+    $maxFin = $registros[0]['fin_ts'];
+
+    for ($i = 1; $i < count($registros); $i++) {
+        $item = $registros[$i];
+        $diffDias = ($maxFin !== false && $item['ini_ts'] !== false)
+            ? (int)round(($item['ini_ts'] - $maxFin) / 86400)
+            : 999;
+
+        if ($diffDias <= 1) {
+            $actual[] = $item;
+            if ($item['fin_ts'] !== false && ($maxFin === false || $item['fin_ts'] > $maxFin)) {
+                $maxFin = $item['fin_ts'];
+            }
+        } else {
+            $clusters[] = $actual;
+            $actual = [$item];
+            $maxFin = $item['fin_ts'];
+        }
+    }
+    $clusters[] = $actual;
+
+    foreach ($clusters as $cluster) {
+        $idsCluster = array_column($cluster, 'id_subs');
+        if (in_array($idSubs, $idsCluster, true)) {
+            foreach ($idsCluster as $cid) {
+                $ids[(int)$cid] = (int)$cid;
+            }
+            break;
+        }
+    }
+
+    $resultado = array_values($ids);
+    sort($resultado);
+    return $resultado;
+}
+
+function actualizarEstadoSubsidioSiExiste(mysqli $conn, int $idSubs, string $estado): void
+{
+    if (!columnaExiste($conn, 'subsidios', 'estado')) {
+        return;
+    }
+    $stmt = $conn->prepare("UPDATE subsidios SET estado = ? WHERE id_subs = ?");
+    if ($stmt) {
+        $stmt->bind_param("si", $estado, $idSubs);
+        $stmt->execute();
+        $stmt->close();
+    }
+}
+
+function resolverClientePorEmpresa(mysqli $conn, string $empresa): string
+{
+    if (trim($empresa) === '') {
+        return '';
+    }
+    $sql = "SELECT cli.cli_vcRazonSocial
+            FROM cliente AS cli
+            INNER JOIN contrato AS c ON c.cli_iId = cli.cli_iId
+            INNER JOIN contrato_empresa AS cem ON cem.con_iId = c.con_iId
+            INNER JOIN cliente AS cl ON cl.cli_iId = cem.cli_iId
+            WHERE cl.cli_vcRazonSocial = ? OR cli.cli_vcRazonSocial = ?
+            LIMIT 1";
+    $stmt = $conn->prepare($sql);
+    if (!$stmt) {
+        return '';
+    }
+    $stmt->bind_param("ss", $empresa, $empresa);
+    $stmt->execute();
+    $stmt->bind_result($clienteResuelto);
+    $encontrado = $stmt->fetch();
+    $stmt->close();
+
+    return $encontrado ? trim((string)$clienteResuelto) : '';
+}
+
+function guardarEnSubReporte(mysqli $conn, int $idSubs, string $estado, array $datosExtra = []): bool
+{
+    $tieneColClienteSubs = columnaExiste($conn, 'subsidios', 'cliente');
+    $tieneColMontoDiarioSubs = columnaExiste($conn, 'subsidios', 'monto_diario');
+
+    $sqlCliente = $tieneColClienteSubs ? "COALESCE(cliente, '')" : "''";
+    $sqlMontoDiario = $tieneColMontoDiarioSubs ? "COALESCE(monto_diario, 0)" : "0";
+
+    $sqlSub = "SELECT empresa, {$sqlCliente} AS cliente, nombre_trabajador, numdocumento, fecha_inicio, fecha_fin, {$sqlMontoDiario} AS monto_diario
+               FROM subsidios
+               WHERE id_subs = ?
+               LIMIT 1";
+    $stmtSub = $conn->prepare($sqlSub);
+    if (!$stmtSub) {
+        return false;
+    }
+    $stmtSub->bind_param("i", $idSubs);
+    $stmtSub->execute();
+    $stmtSub->bind_result($empresa, $cliente, $nombres, $dni, $fechaInicio, $fechaFin, $montoDiarioSubs);
+    $encontrado = $stmtSub->fetch();
+    $stmtSub->close();
+
+    if (!$encontrado) {
+        return false;
+    }
+
+    if (trim((string)$cliente) === '') {
+        $cliente = resolverClientePorEmpresa($conn, (string)$empresa);
+    }
+
+    $totalDias = 0;
+    if (!empty($fechaInicio) && !empty($fechaFin)) {
+        $d1 = new DateTime($fechaInicio);
+        $d2 = new DateTime($fechaFin);
+        $totalDias = max(0, (int)$d1->diff($d2)->days + 1);
+    }
+
+    $montoPagado = isset($datosExtra['monto_pagado']) && $datosExtra['monto_pagado'] !== null
+        ? (float)$datosExtra['monto_pagado']
+        : null;
+
+    $montoDiario = ((float)$montoDiarioSubs > 0) ? (float)$montoDiarioSubs : null;
+    if ($montoDiario === null && $montoPagado !== null && $totalDias > 0) {
+        $montoDiario = round($montoPagado / $totalDias, 2);
+    }
+
+    $montoTotalEsperado = ($montoDiario !== null && $totalDias > 0)
+        ? round($montoDiario * $totalDias, 2)
+        : ($montoPagado !== null ? $montoPagado : null);
+
+    $chk = $conn->prepare("SELECT id FROM sub_reporte WHERE id_subs = ? LIMIT 1");
+    if (!$chk) {
+        return false;
+    }
+    $chk->bind_param("i", $idSubs);
+    $chk->execute();
+    $chk->store_result();
+    $existe = $chk->num_rows > 0;
+    $chk->close();
+
+    if (!$existe) {
+        $sqlIns = "INSERT INTO sub_reporte
+                    (id_subs, empresa, cliente, nombres, DNI, estado, total_dias, monto_diario, monto_total_esperado, confirmado_tesoreria)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'NO')";
+        $stmtIns = $conn->prepare($sqlIns);
+        if (!$stmtIns) {
+            return false;
+        }
+        $mdIns = $montoDiario ?? 0.00;
+        $mtIns = $montoTotalEsperado ?? 0.00;
+        $stmtIns->bind_param(
+            "isssssidd",
+            $idSubs,
+            $empresa,
+            $cliente,
+            $nombres,
+            $dni,
+            $estado,
+            $totalDias,
+            $mdIns,
+            $mtIns
+        );
+        $okIns = $stmtIns->execute();
+        $stmtIns->close();
+        if (!$okIns) {
+            return false;
+        }
+    }
+
+    $sqlBaseUpd = "UPDATE sub_reporte SET
+                       empresa = CASE WHEN ? <> '' THEN ? ELSE empresa END,
+                       cliente = CASE WHEN ? <> '' THEN ? ELSE cliente END,
+                       nombres = CASE WHEN ? <> '' THEN ? ELSE nombres END,
+                       DNI = CASE WHEN ? <> '' THEN ? ELSE DNI END,
+                       estado = ?,
+                       total_dias = ?,
+                       monto_diario = CASE WHEN ? > 0 THEN ? ELSE monto_diario END,
+                       monto_total_esperado = CASE WHEN ? > 0 THEN ? ELSE monto_total_esperado END
+                   WHERE id_subs = ?";
+    $stmtBase = $conn->prepare($sqlBaseUpd);
+    if (!$stmtBase) {
+        return false;
+    }
+
+    $empStr = (string)$empresa;
+    $cliStr = (string)$cliente;
+    $nomStr = (string)$nombres;
+    $dniStr = (string)$dni;
+    $mdVal = $montoDiario ?? 0.00;
+    $mtVal = $montoTotalEsperado ?? 0.00;
+
+    $stmtBase->bind_param(
+        "sssssssssiddddi",
+        $empStr, $empStr,
+        $cliStr, $cliStr,
+        $nomStr, $nomStr,
+        $dniStr, $dniStr,
+        $estado,
+        $totalDias,
+        $mdVal, $mdVal,
+        $mtVal, $mtVal,
+        $idSubs
+    );
+    $okBase = $stmtBase->execute();
+    $stmtBase->close();
+    if (!$okBase) {
+        return false;
+    }
+
+    if (!empty($datosExtra['fecha_presentacion'])) {
+        $fp = $datosExtra['fecha_presentacion'];
+        $st = $conn->prepare("UPDATE sub_reporte SET fecha_presentacion = ? WHERE id_subs = ?");
+        if ($st) { $st->bind_param("si", $fp, $idSubs); $st->execute(); $st->close(); }
+    }
+    if (!empty($datosExtra['n_expediente'])) {
+        $ne = $datosExtra['n_expediente'];
+        $st = $conn->prepare("UPDATE sub_reporte SET n_expediente = ? WHERE id_subs = ?");
+        if ($st) { $st->bind_param("si", $ne, $idSubs); $st->execute(); $st->close(); }
+    }
+    if (!empty($datosExtra['fecha_cobro'])) {
+        $fc = $datosExtra['fecha_cobro'];
+        $st = $conn->prepare("UPDATE sub_reporte SET fecha_cobro = ? WHERE id_subs = ?");
+        if ($st) { $st->bind_param("si", $fc, $idSubs); $st->execute(); $st->close(); }
+    }
+    if (!empty($datosExtra['archivo_expediente'])) {
+        $ae = $datosExtra['archivo_expediente'];
+        $st = $conn->prepare("UPDATE sub_reporte SET archivo_expediente = ? WHERE id_subs = ?");
+        if ($st) { $st->bind_param("si", $ae, $idSubs); $st->execute(); $st->close(); }
+    }
+
+    if (!empty($datosExtra['tiene_observacion'])) {
+        $to = $datosExtra['tiene_observacion'];
+        $st = $conn->prepare("UPDATE sub_reporte SET tiene_observacion = ? WHERE id_subs = ?");
+        if ($st) { $st->bind_param("si", $to, $idSubs); $st->execute(); $st->close(); }
+    }
+    if (isset($datosExtra['dias_subsanacion']) && $datosExtra['dias_subsanacion'] !== null) {
+        $ds = (int)$datosExtra['dias_subsanacion'];
+        $st = $conn->prepare("UPDATE sub_reporte SET dias_subsanacion = ? WHERE id_subs = ?");
+        if ($st) { $st->bind_param("ii", $ds, $idSubs); $st->execute(); $st->close(); }
+    }
+    if (!empty($datosExtra['motivo_observacion'])) {
+        $mo = $datosExtra['motivo_observacion'];
+        $st = $conn->prepare("UPDATE sub_reporte SET motivo_observacion = ? WHERE id_subs = ?");
+        if ($st) { $st->bind_param("si", $mo, $idSubs); $st->execute(); $st->close(); }
+    }
+    if (!empty($datosExtra['fecha_limite_subsanacion'])) {
+        $fl = $datosExtra['fecha_limite_subsanacion'];
+        $st = $conn->prepare("UPDATE sub_reporte SET fecha_limite_subsanacion = ? WHERE id_subs = ?");
+        if ($st) { $st->bind_param("si", $fl, $idSubs); $st->execute(); $st->close(); }
+    }
+    if (!empty($datosExtra['archivo_observacion'])) {
+        $ao = $datosExtra['archivo_observacion'];
+        $st = $conn->prepare("UPDATE sub_reporte SET archivo_observacion = ? WHERE id_subs = ?");
+        if ($st) { $st->bind_param("si", $ao, $idSubs); $st->execute(); $st->close(); }
+    }
+
+    if ($montoPagado !== null && $montoPagado > 0) {
+        $st = $conn->prepare("UPDATE sub_reporte SET monto_pagado = ? WHERE id_subs = ?");
+        if ($st) { $st->bind_param("di", $montoPagado, $idSubs); $st->execute(); $st->close(); }
+    }
+    if (!empty($datosExtra['archivo_voucher'])) {
+        $av = $datosExtra['archivo_voucher'];
+        $st = $conn->prepare("UPDATE sub_reporte SET archivo_voucher = ? WHERE id_subs = ?");
+        if ($st) { $st->bind_param("si", $av, $idSubs); $st->execute(); $st->close(); }
+    }
+    if (($datosExtra['confirmado_tesoreria'] ?? 'NO') === 'SI') {
+        $st = $conn->prepare("UPDATE sub_reporte SET confirmado_tesoreria = 'SI' WHERE id_subs = ?");
+        if ($st) { $st->bind_param("i", $idSubs); $st->execute(); $st->close(); }
+    }
+
+    return true;
+}
+
+function aplicarEnGrupo(mysqli $conn, array $idsGrupo, string $estado, array $datosExtra = []): bool
+{
+    foreach ($idsGrupo as $idItem) {
+        $idNum = (int)$idItem;
+        if ($idNum <= 0) {
+            continue;
+        }
+        actualizarEstadoSubsidioSiExiste($conn, $idNum, $estado);
+        if (!guardarEnSubReporte($conn, $idNum, $estado, $datosExtra)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+$accion = trim($_POST['accion'] ?? 'actualizar_estado');
+$idSubs = isset($_POST['id_subs']) ? intval($_POST['id_subs']) : 0;
+
+if ($idSubs <= 0) {
+    http_response_code(400);
+    echo json_encode(['ok' => false, 'msg' => 'ID de subsidio no válido.']);
+    exit;
+}
+
+// Se calcula en servidor según consecutividad (<= 1 día de diferencia) del mismo trabajador
+$idsObjetivo = obtenerIdsGrupoConsecutivo($conn, $idSubs);
+
+$estadosValidos = [
+    'notificado por planillas',
+    'en tramite',
+    'observado',
+    'registro de pago',
+    'conciliacion'
+];
+
+switch ($accion) {
+    case 'guardar_en_tramite':
+        $fechaPresentacion = trim($_POST['fechaPresentacion'] ?? '');
+        $numExpediente = trim($_POST['numExpediente'] ?? '');
+
+        if ($fechaPresentacion === '' || $numExpediente === '') {
+            http_response_code(400);
+            echo json_encode(['ok' => false, 'msg' => 'Completa la fecha de presentación y el N° de expediente.']);
+            exit;
+        }
+
+        $subida = guardarArchivoSubido('archivo', 'expedientes');
+        if (!$subida['ok']) {
+            http_response_code(400);
+            echo json_encode(['ok' => false, 'msg' => $subida['msg']]);
+            exit;
+        }
+
+        $nuevoEstado = 'en tramite';
+        $guardado = aplicarEnGrupo($conn, $idsObjetivo, $nuevoEstado, [
+            'fecha_presentacion' => $fechaPresentacion,
+            'n_expediente'       => $numExpediente,
+            'archivo_expediente' => $subida['ruta']
+        ]);
+
+        if ($guardado) {
+            echo json_encode(['ok' => true, 'estado' => $nuevoEstado, 'ids_actualizados' => $idsObjetivo]);
+        } else {
+            http_response_code(500);
+            echo json_encode(['ok' => false, 'msg' => 'Error al guardar en sub_reporte: ' . $conn->error]);
+        }
+        break;
+
+    case 'observado_no':
+        $estadoDestino = 'registro de pago';
+        $guardado = aplicarEnGrupo($conn, $idsObjetivo, $estadoDestino, [
+            'tiene_observacion' => 'NO'
+        ]);
+
+        if ($guardado) {
+            echo json_encode(['ok' => true, 'estado' => $estadoDestino, 'ids_actualizados' => $idsObjetivo]);
+        } else {
+            http_response_code(500);
+            echo json_encode(['ok' => false, 'msg' => 'Error al avanzar a Registro de pago en sub_reporte: ' . $conn->error]);
+        }
+        break;
+
+    case 'subsanar_observado':
+        $diasSub = isset($_POST['diasSubsanacion']) ? intval($_POST['diasSubsanacion']) : 0;
+        $motivo = trim($_POST['motivoObservacion'] ?? '');
+
+        if ($diasSub <= 0 || $motivo === '') {
+            http_response_code(400);
+            echo json_encode(['ok' => false, 'msg' => 'Ingresa los días de subsanación y el motivo.']);
+            exit;
+        }
+
+        $subida = guardarArchivoSubido('archivo', 'observaciones');
+        if (!$subida['ok']) {
+            http_response_code(400);
+            echo json_encode(['ok' => false, 'msg' => $subida['msg']]);
+            exit;
+        }
+
+        $fechaLimite = date('Y-m-d', strtotime("+{$diasSub} days"));
+        $estadoRetorno = 'en tramite';
+        $guardado = aplicarEnGrupo($conn, $idsObjetivo, $estadoRetorno, [
+            'tiene_observacion'        => 'SI',
+            'dias_subsanacion'         => $diasSub,
+            'motivo_observacion'       => $motivo,
+            'fecha_limite_subsanacion' => $fechaLimite,
+            'archivo_observacion'      => $subida['ruta']
+        ]);
+
+        if ($guardado) {
+            echo json_encode(['ok' => true, 'estado' => $estadoRetorno, 'fecha_limite' => $fechaLimite, 'ids_actualizados' => $idsObjetivo]);
+        } else {
+            http_response_code(500);
+            echo json_encode(['ok' => false, 'msg' => 'Error al registrar subsanación: ' . $conn->error]);
+        }
+        break;
+
+    case 'guardar_pago':
+        $fechaCobro = trim($_POST['fechaCobro'] ?? '');
+        $monto = isset($_POST['monto']) && $_POST['monto'] !== '' ? floatval($_POST['monto']) : null;
+
+        if ($fechaCobro === '') {
+            http_response_code(400);
+            echo json_encode(['ok' => false, 'msg' => 'Ingresa la fecha de cobro.']);
+            exit;
+        }
+
+        if ($monto === null || $monto <= 0) {
+            http_response_code(400);
+            echo json_encode(['ok' => false, 'msg' => 'Ingresa un monto válido mayor a 0.']);
+            exit;
+        }
+
+        $subida = guardarArchivoSubido('voucher', 'vouchers');
+        if (!$subida['ok']) {
+            http_response_code(400);
+            echo json_encode(['ok' => false, 'msg' => $subida['msg']]);
+            exit;
+        }
+
+        $estadoSiguiente = 'registro de pago';
+        $guardado = aplicarEnGrupo($conn, $idsObjetivo, $estadoSiguiente, [
+            'fecha_cobro'     => $fechaCobro,
+            'monto_pagado'    => $monto,
+            'archivo_voucher' => $subida['ruta']
+        ]);
+
+        if ($guardado) {
+            echo json_encode(['ok' => true, 'estado' => $estadoSiguiente, 'ids_actualizados' => $idsObjetivo]);
+        } else {
+            http_response_code(500);
+            echo json_encode(['ok' => false, 'msg' => 'Error al guardar pago en sub_reporte: ' . $conn->error]);
+        }
+        break;
+
+    case 'confirmar_conciliacion':
+        $estadoFinal = 'conciliacion';
+        $guardado = aplicarEnGrupo($conn, $idsObjetivo, $estadoFinal, [
+            'confirmado_tesoreria' => 'SI'
+        ]);
+
+        if ($guardado) {
+            echo json_encode(['ok' => true, 'estado' => $estadoFinal, 'ids_actualizados' => $idsObjetivo]);
+        } else {
+            http_response_code(500);
+            echo json_encode(['ok' => false, 'msg' => 'Error al confirmar conciliación en sub_reporte: ' . $conn->error]);
+        }
+        break;
+
+    case 'actualizar_estado':
+    default:
+        $nuevoEstado = strtolower(trim($_POST['nuevo_estado'] ?? ''));
+        if (!in_array($nuevoEstado, $estadosValidos, true)) {
+            http_response_code(400);
+            echo json_encode(['ok' => false, 'msg' => 'Estado no válido.']);
+            exit;
+        }
+
+        $guardado = aplicarEnGrupo($conn, $idsObjetivo, $nuevoEstado);
+
+        if ($guardado) {
+            echo json_encode(['ok' => true, 'estado' => $nuevoEstado, 'ids_actualizados' => $idsObjetivo]);
+        } else {
+            http_response_code(500);
+            echo json_encode(['ok' => false, 'msg' => 'Error al actualizar estado en sub_reporte: ' . $conn->error]);
+        }
+        break;
+}
