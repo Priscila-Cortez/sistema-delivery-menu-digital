@@ -1,0 +1,684 @@
+<?php
+$lista_codigos_sunat_pages = 'sunat_catalogos';
+include_once '../../inclu/nav.php';
+require '../../conexion/conexion.php';
+// Asegurar que trabajamos con la sociedad de la sesión
+$empresa_id = isset($_SESSION['empresa_id']) ? (int) $_SESSION['empresa_id'] : 0;
+$empresa_color = isset($_SESSION['empresa_color']) ? $_SESSION['empresa_color'] : '#003366';
+?>
+<script>
+    window.empresaColor = <?php echo json_encode($empresa_color); ?>;
+</script>
+
+<style>
+    /* Asegura que el dropdown de select2 se muestre sobre el modal */
+    .select2-container.select2-container--open {
+        z-index: 9999 !important;
+    }
+
+    .select2-dropdown {
+        z-index: 9999 !important;
+    }
+
+    /* Resaltar fila seleccionada para eliminar */
+    #tablaCatalogo tbody tr.fila-seleccionada {
+        background-color: #dbeafe !important;
+    }
+
+    #tablaCatalogo tbody tr {
+        cursor: pointer;
+    }
+</style>
+
+<section class="content-header">
+</section>
+
+<section>
+    <div class="container-fluid">
+        <div class="row">
+            <div class="col-md-12">
+                <div class="card card-primary">
+                    <div class="card-header" style="background-color: <?php echo htmlspecialchars($empresa_color); ?>;">
+                        <h1 class="card-title" style="font-size: 23px;">SUNAT CATALOGOS</h1>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="content">
+    <div class="container-fluid">
+        <div class="card">
+            <div class="card-body">
+                <div class="d-flex justify-content-start mb-2 align-items-center flex-wrap" style="gap: 1rem;">
+                    <button type="button" class="btn btn-primary" id="btnNuevoCatalogo">
+                        <i class="fa fa-plus"></i> Agregar Nuevo Catalogo
+                    </button>
+                    <input type="text" id="buscadorTablaCatalogo" class="form-control" style="max-width: 300px;" placeholder="Buscar en la tabla...">
+                    <button type="button" class="btn btn-danger" id="btnEliminarCatalogo">
+                        <i class="fa fa-trash"></i> Eliminar Catalogo
+                    </button>
+                </div>
+
+                <div class="table-responsive" style="max-height: 500px; overflow-y: auto;">
+                    <style>
+                        #tablaCatalogo thead {
+                            position: sticky;
+                            top: 0;
+                            z-index: 3;
+                            background: inherit;
+                        }
+
+                        #tablaCatalogo thead th {
+                            background: inherit;
+                        }
+
+                        #tablaCatalogo th,
+                        #tablaCatalogo td {
+                            min-width: 180px;
+                            text-align: center;
+                            vertical-align: middle;
+                        }
+                    </style>
+                    <table id="tablaCatalogo" class="table table-bordered table-striped table-hover" style="width:100%">
+                        <thead style="background:<?php echo htmlspecialchars($empresa_color); ?>; color:white; font-size: 11.5px;">
+                            <tr>
+                                <th class="text-center align-middle">NOMBRE CATALOGO SUNAT</th>
+                                <th class="text-center align-middle">COD. CATALOGO</th>
+                                <th class="text-center align-middle">OBSERVACIONES</th>
+                            </tr>
+                        </thead>
+                        <tbody style="font-size: 11.5px;">
+                            <!-- Aquí se llenarán los datos por JS/AJAX -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Modal Nuevo Catalogo -->
+<div class="modal fade" id="modalNuevoCatalogo" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header" style="background: <?php echo htmlspecialchars($empresa_color); ?>; color:#fff;">
+                <h5 class="modal-title">Registrar Nuevo Catálogo</h5>
+                <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+            <form id="formNuevoCatalogo">
+                <div class="modal-body">
+                    <div class="form-group mb-3">
+                        <label for="catalogo_nombre" class="fw-bold">Nombre Catálogo</label>
+                        <input type="text" class="form-control" id="catalogo_nombre" name="nombre" maxlength="85" required placeholder="Ej. Código de tipo de documento">
+                    </div>
+                    <div class="form-group mb-0">
+                        <label for="catalogo_codigo" class="fw-bold">Código Catálogo</label>
+                        <input type="text" class="form-control" id="catalogo_codigo" name="codigo" maxlength="2" required placeholder="Ej. 01">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary" id="btnGuardarCatalogo">Guardar Nuevo Catálogo</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Modal Detalles (Códigos / registros del catálogo seleccionado) -->
+<div class="modal fade" id="modalDetalles" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-xl" role="document">
+        <div class="modal-content">
+            <div class="modal-header text-white" style="background: <?php echo htmlspecialchars($empresa_color); ?>;">
+                <h5 class="modal-title">
+                    <i class="fa fa-list"></i> Detalles del Catálogo: <span id="detalleTituloCatalogo" class="fw-normal"></span>
+                </h5>
+                <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+            <div class="modal-body" id="detalles">
+                <div class="mb-2 d-flex justify-content-between align-items-center flex-wrap" style="gap: .5rem;">
+                    <input type="text" id="buscadorDetalleCatalogo" class="form-control form-control-sm" style="max-width: 280px;" placeholder="Buscar código o descripción...">
+                    <span class="text-muted small" id="contadorRegistrosDetalle"></span>
+                </div>
+                <div class="table-responsive" style="max-height: 420px; overflow-y: auto;">
+                    <table id="tablaDetalleCatalogo" class="table table-bordered table-striped table-sm table-hover mb-0" style="width:100%">
+                        <thead class="table-dark" style="font-size: 11.5px;">
+                            <tr>
+                                <th class="text-center">CÓDIGO</th>
+                                <th class="text-center">DESCRIPCIÓN</th>
+                                <th class="text-center">NOMBRE</th>
+                                <th class="text-center">SIGLA</th>
+                            </tr>
+                        </thead>
+                        <tbody id="cuerpoTablaDetalleCatalogo" style="font-size: 11.5px;">
+                            <!-- Registros hijos cargados por AJAX -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal">Cerrar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<?php include_once '../../inclu/footer.php'; ?>
+
+<script>
+    $(document).ready(function () {
+        var catalogoSeleccionadoId = null;
+        var catalogoSeleccionadoNombre = '';
+
+        // Cerrar modales con botón Cancelar / Cerrar / X
+        $(document).on('click', '[data-dismiss="modal"], [data-bs-dismiss="modal"]', function () {
+            $(this).closest('.modal').modal('hide');
+        });
+
+        // Buscador en tiempo real de la tabla principal
+        $('#buscadorTablaCatalogo').on('keyup', function () {
+            var valor = $(this).val().toLowerCase();
+            $('#tablaCatalogo tbody tr').each(function () {
+                if ($(this).find('td').length === 1) return;
+                var texto = $(this).text().toLowerCase();
+                $(this).toggle(texto.indexOf(valor) > -1);
+            });
+        });
+
+        // Buscador en tiempo real dentro de la tabla del modal de detalles
+        $('#buscadorDetalleCatalogo').on('keyup', function () {
+            var valor = $(this).val().toLowerCase();
+            $('#cuerpoTablaDetalleCatalogo tr').each(function () {
+                if ($(this).find('td').length === 1) return;
+                var texto = $(this).text().toLowerCase();
+                $(this).toggle(texto.indexOf(valor) > -1);
+            });
+        });
+
+        // Renderizar tabla principal (3 columnas: NOMBRE CATALOGO SUNAT, COD. CATALOGO, OBSERVACIONES)
+        function renderTablaCatalogo(datos) {
+            var $tbody = $('#tablaCatalogo tbody');
+            $tbody.empty();
+            catalogoSeleccionadoId = null;
+            catalogoSeleccionadoNombre = '';
+
+            if (!Array.isArray(datos) || datos.length === 0) {
+                $tbody.html('<tr><td colspan="3" class="text-center text-muted">No hay catálogos registrados.</td></tr>');
+                return;
+            }
+
+            datos.forEach(function (row) {
+                var id = row.id || row.sntcata_id || '';
+                var nombre = row.nombre || row.sntcata_nombre || '';
+                var codigo = row.codigo || row.sntcata_cod || '';
+
+                var btnDetalles = '<button type="button" class="btn btn-sm btn-info btnVerDetallesCatalogo text-white" ' +
+                    'data-id="' + $('<span>').text(id).html() + '" ' +
+                    'data-codigo="' + $('<span>').text(codigo).html() + '" ' +
+                    'data-nombre="' + $('<span>').text(nombre).html() + '" ' +
+                    'title="Ver detalles del catálogo">' +
+                    '<i class="fa fa-list"></i> Detalles</button>';
+
+                var $tr = $('<tr>')
+                    .attr('data-id', id)
+                    .attr('data-nombre', nombre)
+                    .append('<td>' + $('<span>').text(nombre).html() + '</td>')
+                    .append('<td>' + $('<span>').text(codigo).html() + '</td>')
+                    .append('<td class="text-center">' + btnDetalles + '</td>');
+
+                $tbody.append($tr);
+            });
+        }
+
+        // Cargar catálogos por AJAX
+        function cargarCatalogos() {
+            $('#tablaCatalogo tbody').html('<tr><td colspan="3" class="text-center">Cargando...</td></tr>');
+            $.getJSON('../proc/listar_catalogos_sunat.php')
+                .done(function (res) {
+                    var lista = Array.isArray(res) ? res : (res.data || []);
+                    if (res && res.error) {
+                        $('#tablaCatalogo tbody').html('<tr><td colspan="3" class="text-center text-danger">Error: ' + (res.details || res.error) + '</td></tr>');
+                        return;
+                    }
+                    renderTablaCatalogo(lista);
+                })
+                .fail(function () {
+                    $('#tablaCatalogo tbody').html('<tr><td colspan="3" class="text-center text-danger">Error al cargar los catálogos SUNAT.</td></tr>');
+                });
+        }
+
+        // Seleccionar fila al hacer clic (para poder usar Eliminar Catalogo)
+        $(document).on('click', '#tablaCatalogo tbody tr', function (e) {
+            if ($(e.target).closest('.btnVerDetallesCatalogo').length) return;
+            if ($(this).find('td').length === 1) return;
+
+            $('#tablaCatalogo tbody tr').removeClass('fila-seleccionada');
+            $(this).addClass('fila-seleccionada');
+            catalogoSeleccionadoId = $(this).data('id');
+            catalogoSeleccionadoNombre = $(this).data('nombre');
+        });
+
+        // Abrir modal para agregar nuevo catálogo
+        $('#btnNuevoCatalogo').on('click', function () {
+            $('#formNuevoCatalogo')[0].reset();
+            $('#modalNuevoCatalogo').modal('show');
+        });
+
+        // Guardar nuevo catálogo por AJAX
+        $('#formNuevoCatalogo').on('submit', function (e) {
+            e.preventDefault();
+            var $btn = $('#btnGuardarCatalogo');
+            $btn.prop('disabled', true).text('Guardando...');
+
+            $.ajax({
+                url: '../proc/guardar_catalogo_sunat.php',
+                type: 'POST',
+                data: $(this).serialize(),
+                dataType: 'json'
+            }).done(function (res) {
+                if (res && res.success) {
+                    alert(res.message || 'Catálogo registrado correctamente.');
+                    $('#modalNuevoCatalogo').modal('hide');
+                    cargarCatalogos();
+                } else {
+                    alert((res && res.message) ? res.message : 'No se pudo guardar el catálogo.');
+                }
+            }).fail(function (xhr, status) {
+                alert('Error al guardar el catálogo (' + status + ').');
+            }).always(function () {
+                $btn.prop('disabled', false).text('Guardar Nuevo Catálogo');
+            });
+        });
+
+        // Eliminar catálogo seleccionado por AJAX
+        $('#btnEliminarCatalogo').on('click', function () {
+            if (!catalogoSeleccionadoId) {
+                alert('Primero haz clic en la fila del catálogo que deseas eliminar.');
+                return;
+            }
+
+            if (!confirm('¿Seguro que deseas eliminar el catálogo "' + catalogoSeleccionadoNombre + '"?')) {
+                return;
+            }
+
+            var $btn = $(this);
+            $btn.prop('disabled', true);
+
+            $.ajax({
+                url: '../proc/eliminar_catalogo_sunat.php',
+                type: 'POST',
+                data: { id: catalogoSeleccionadoId },
+                dataType: 'json'
+            }).done(function (res) {
+                if (res && res.success) {
+                    alert(res.message || 'Catálogo eliminado correctamente.');
+                    cargarCatalogos();
+                } else {
+                    alert((res && res.message) ? res.message : 'No se pudo eliminar el catálogo.');
+                }
+            }).fail(function (xhr, status) {
+                alert('Error al eliminar el catálogo (' + status + ').');
+            }).always(function () {
+                $btn.prop('disabled', false);
+            });
+        });
+
+        // Abrir modal de detalles y cargar todos los registros del catálogo seleccionado
+        $(document).on('click', '.btnVerDetallesCatalogo', function () {
+            var id = $(this).data('id');
+            var codigo = $(this).data('codigo');
+            var nombre = $(this).data('nombre');
+
+            $('#tablaCatalogo tbody tr').removeClass('fila-seleccionada');
+            $(this).closest('tr').addClass('fila-seleccionada');
+            catalogoSeleccionadoId = id;
+            catalogoSeleccionadoNombre = nombre;
+
+            $('#detalleTituloCatalogo').text((codigo ? codigo + ' - ' : '') + nombre);
+            $('#buscadorDetalleCatalogo').val('');
+            $('#contadorRegistrosDetalle').text('');
+            $('#cuerpoTablaDetalleCatalogo').html('<tr><td colspan="4" class="text-center">Cargando detalles...</td></tr>');
+            $('#modalDetalles').modal('show');
+
+            $.getJSON('../proc/detalle_catalogo_sunat.php', { id: id, codigo: codigo })
+                .done(function (res) {
+                    var items = Array.isArray(res) ? res : (res.data || []);
+                    var $tbodyDet = $('#cuerpoTablaDetalleCatalogo');
+                    $tbodyDet.empty();
+
+                    if (!items.length) {
+                        $tbodyDet.html('<tr><td colspan="4" class="text-center text-muted">Este catálogo no tiene registros de detalle.</td></tr>');
+                        $('#contadorRegistrosDetalle').text('0 registros');
+                        return;
+                    }
+
+                    $('#contadorRegistrosDetalle').text(items.length + (items.length === 1 ? ' registro' : ' registros'));
+
+                    items.forEach(function (item) {
+                        var codItem = item.codigo || '';
+                        var descItem = item.descripcion || '';
+                        var nomItem = item.nombre || '';
+                        var siglaItem = item.sigla || '';
+
+                        $tbodyDet.append('<tr>' +
+                            '<td class="text-center">' + $('<span>').text(codItem).html() + '</td>' +
+                            '<td>' + $('<span>').text(descItem).html() + '</td>' +
+                            '<td>' + $('<span>').text(nomItem).html() + '</td>' +
+                            '<td class="text-center">' + $('<span>').text(siglaItem).html() + '</td>' +
+                            '</tr>');
+                    });
+                })
+                .fail(function () {
+                    $('#cuerpoTablaDetalleCatalogo').html('<tr><td colspan="4" class="text-center text-danger">Error al cargar los detalles del catálogo.</td></tr>');
+                });
+        });
+
+        // Carga inicial
+        cargarCatalogos();
+    });
+</script>
+
+
+
+listarcatalogossunat
+<?php
+header('Content-Type: application/json; charset=utf-8');
+require '../../conexion/conexion.php';
+
+$sql = "SELECT `sntcata_id` AS id, `sntcata_nombre` AS nombre, `sntcata_cod` AS codigo
+        FROM `snt.catalogo`
+        ORDER BY `sntcata_cod` ASC, `sntcata_id` ASC";
+
+$resultado = $conexion->query($sql);
+
+if (!$resultado) {
+    echo json_encode([
+        'success' => false,
+        'error' => 'Error al consultar catálogos',
+        'details' => $conexion->error
+    ]);
+    exit;
+}
+
+$data = [];
+while ($row = $resultado->fetch_assoc()) {
+    $data[] = $row;
+}
+
+echo json_encode($data);
+
+
+
+
+guardarcatalogosunat
+<?php
+header('Content-Type: application/json; charset=utf-8');
+require '../../conexion/conexion.php';
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    echo json_encode(['success' => false, 'message' => 'Método no permitido.']);
+    exit;
+}
+
+$nombre = isset($_POST['nombre']) ? trim($_POST['nombre']) : '';
+$codigo = isset($_POST['codigo']) ? trim($_POST['codigo']) : '';
+
+if ($nombre === '' || $codigo === '') {
+    echo json_encode(['success' => false, 'message' => 'Debe completar el nombre y el código del catálogo.']);
+    exit;
+}
+
+if (mb_strlen($nombre) > 85) {
+    echo json_encode(['success' => false, 'message' => 'El nombre del catálogo no puede superar los 85 caracteres.']);
+    exit;
+}
+
+if (mb_strlen($codigo) > 2) {
+    echo json_encode(['success' => false, 'message' => 'El código del catálogo puede tener máximo 2 caracteres.']);
+    exit;
+}
+
+$stmt = $conexion->prepare("INSERT INTO `snt.catalogo` (`sntcata_nombre`, `sntcata_cod`) VALUES (?, ?)");
+if (!$stmt) {
+    echo json_encode(['success' => false, 'message' => 'Error al preparar la consulta: ' . $conexion->error]);
+    exit;
+}
+
+$stmt->bind_param('ss', $nombre, $codigo);
+
+if ($stmt->execute()) {
+    echo json_encode([
+        'success' => true,
+        'message' => 'Catálogo registrado correctamente.',
+        'id' => $conexion->insert_id
+    ]);
+} else {
+    echo json_encode(['success' => false, 'message' => 'No se pudo registrar el catálogo: ' . $stmt->error]);
+}
+
+$stmt->close();
+
+
+
+eliminarcatalogosunar
+<?php
+header('Content-Type: application/json; charset=utf-8');
+require '../../conexion/conexion.php';
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    echo json_encode(['success' => false, 'message' => 'Método no permitido.']);
+    exit;
+}
+
+$id = isset($_POST['id']) ? (int) $_POST['id'] : 0;
+
+if ($id <= 0) {
+    echo json_encode(['success' => false, 'message' => 'ID de catálogo no válido.']);
+    exit;
+}
+
+$stmt = $conexion->prepare("DELETE FROM `snt.catalogo` WHERE `sntcata_id` = ?");
+if (!$stmt) {
+    echo json_encode(['success' => false, 'message' => 'Error al preparar la eliminación: ' . $conexion->error]);
+    exit;
+}
+
+$stmt->bind_param('i', $id);
+
+if ($stmt->execute()) {
+    if ($stmt->affected_rows > 0) {
+        echo json_encode(['success' => true, 'message' => 'Catálogo eliminado correctamente.']);
+    } else {
+        echo json_encode(['success' => false, 'message' => 'No se encontró el catálogo a eliminar.']);
+    }
+} else {
+    echo json_encode(['success' => false, 'message' => 'No se pudo eliminar el catálogo: ' . $stmt->error]);
+}
+
+$stmt->close();
+
+
+
+
+detallecatalogosunat
+<?php
+header('Content-Type: application/json; charset=utf-8');
+require '../../conexion/conexion.php';
+
+$id = isset($_GET['id']) ? (int) $_GET['id'] : 0;
+
+if ($id <= 0) {
+    echo json_encode(['data' => []]);
+    exit;
+}
+
+$stmt = $conexion->prepare("SELECT `sntcata_id` AS id, `sntcata_cod` AS codigo, `sntcata_nombre` AS descripcion, '' AS nombre, '' AS sigla
+                            FROM `snt.catalogo`
+                            WHERE `sntcata_id` = ?");
+if (!$stmt) {
+    echo json_encode(['data' => [], 'error' => $conexion->error]);
+    exit;
+}
+
+$stmt->bind_param('i', $id);
+$stmt->execute();
+$res = $stmt->get_result();
+
+$data = [];
+while ($row = $res->fetch_assoc()) {
+    $data[] = $row;
+}
+
+echo json_encode(['data' => $data]);
+$stmt->close();
+
+
+<?php
+header('Content-Type: application/json; charset=utf-8');
+require '../../conexion/conexion.php';
+
+$id = isset($_GET['id']) ? (int) $_GET['id'] : 0;
+
+if ($id <= 0) {
+    echo json_encode(['data' => []]);
+    exit;
+}
+
+$sql = "SELECT
+            `sntcodi_id` AS id,
+            `sntcodi_codigo` AS codigo,
+            `sntcodi_descripcion` AS descripcion,
+            `sntcodi_nombre` AS nombre,
+            `sntcodi_sigla` AS sigla,
+            `sntcodi_tasa` AS tasa,
+            `sntcata_id` AS catalogo_id
+        FROM `snt.codigos`
+        WHERE `sntcata_id` = ?
+        ORDER BY `sntcodi_codigo` ASC, `sntcodi_id` ASC";
+
+$stmt = $conexion->prepare($sql);
+if (!$stmt) {
+    echo json_encode([
+        'data' => [],
+        'error' => 'Error al consultar los códigos del catálogo',
+        'details' => $conexion->error
+    ]);
+    exit;
+}
+
+$stmt->bind_param('i', $id);
+$stmt->execute();
+$res = $stmt->get_result();
+
+$data = [];
+while ($row = $res->fetch_assoc()) {
+    $data[] = $row;
+}
+
+echo json_encode(['data' => $data]);
+$stmt->close();
+
+
+<!-- Modal Detalles (Códigos / registros del catálogo seleccionado) -->
+<div class="modal fade" id="modalDetalles" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-xl" role="document">
+        <div class="modal-content">
+            <div class="modal-header text-white" style="background: <?php echo htmlspecialchars($empresa_color); ?>;">
+                <h5 class="modal-title">
+                    <i class="fa fa-list"></i> Detalles del Catálogo: <span id="detalleTituloCatalogo" class="fw-normal"></span>
+                </h5>
+                <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+            <div class="modal-body" id="detalles">
+                <div class="mb-2 d-flex justify-content-between align-items-center flex-wrap" style="gap: .5rem;">
+                    <input type="text" id="buscadorDetalleCatalogo" class="form-control form-control-sm" style="max-width: 280px;" placeholder="Buscar código, descripción o sigla...">
+                    <span class="text-muted small" id="contadorRegistrosDetalle"></span>
+                </div>
+                <div class="table-responsive" style="max-height: 420px; overflow-y: auto;">
+                    <table id="tablaDetalleCatalogo" class="table table-bordered table-striped table-sm table-hover mb-0" style="width:100%">
+                        <thead class="table-dark" style="font-size: 11.5px;">
+                            <tr>
+                                <th class="text-center">CÓDIGO</th>
+                                <th class="text-center">DESCRIPCIÓN</th>
+                                <th class="text-center">NOMBRE</th>
+                                <th class="text-center">SIGLA</th>
+                                <th class="text-center">TASA</th>
+                            </tr>
+                        </thead>
+                        <tbody id="cuerpoTablaDetalleCatalogo" style="font-size: 11.5px;">
+                            <!-- Registros hijos cargados por AJAX -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal">Cerrar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+
+
+        // Abrir modal de detalles y cargar todos los registros del catálogo seleccionado
+        $(document).on('click', '.btnVerDetallesCatalogo', function () {
+            var id = $(this).data('id');
+            var codigo = $(this).data('codigo');
+            var nombre = $(this).data('nombre');
+
+            $('#tablaCatalogo tbody tr').removeClass('fila-seleccionada');
+            $(this).closest('tr').addClass('fila-seleccionada');
+            catalogoSeleccionadoId = id;
+            catalogoSeleccionadoNombre = nombre;
+
+            $('#detalleTituloCatalogo').text((codigo ? codigo + ' - ' : '') + nombre);
+            $('#buscadorDetalleCatalogo').val('');
+            $('#contadorRegistrosDetalle').text('');
+            $('#cuerpoTablaDetalleCatalogo').html('<tr><td colspan="5" class="text-center">Cargando detalles...</td></tr>');
+            $('#modalDetalles').modal('show');
+
+            $.getJSON('../proc/detalle_catalogo_sunat.php', { id: id, codigo: codigo })
+                .done(function (res) {
+                    var items = Array.isArray(res) ? res : (res.data || []);
+                    var $tbodyDet = $('#cuerpoTablaDetalleCatalogo');
+                    $tbodyDet.empty();
+
+                    if (!items.length) {
+                        $tbodyDet.html('<tr><td colspan="5" class="text-center text-muted">Este catálogo no tiene registros de detalle.</td></tr>');
+                        $('#contadorRegistrosDetalle').text('0 registros');
+                        return;
+                    }
+
+                    $('#contadorRegistrosDetalle').text(items.length + (items.length === 1 ? ' registro' : ' registros'));
+
+                    items.forEach(function (item) {
+                        var codItem = item.codigo || '';
+                        var descItem = item.descripcion || '';
+                        var nomItem = item.nombre || '';
+                        var siglaItem = item.sigla || '';
+                        var tasaItem = (item.tasa !== null && item.tasa !== undefined && item.tasa !== '') ? item.tasa : '';
+
+                        $tbodyDet.append('<tr>' +
+                            '<td class="text-center">' + $('<span>').text(codItem).html() + '</td>' +
+                            '<td>' + $('<span>').text(descItem).html() + '</td>' +
+                            '<td>' + $('<span>').text(nomItem).html() + '</td>' +
+                            '<td class="text-center">' + $('<span>').text(siglaItem).html() + '</td>' +
+                            '<td class="text-center">' + $('<span>').text(tasaItem).html() + '</td>' +
+                            '</tr>');
+                    });
+                })
+                .fail(function () {
+                    $('#cuerpoTablaDetalleCatalogo').html('<tr><td colspan="5" class="text-center text-danger">Error al cargar los detalles del catálogo.</td></tr>');
+                });
+        });
+
+
+
