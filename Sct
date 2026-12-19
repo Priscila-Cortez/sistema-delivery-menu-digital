@@ -1,0 +1,63 @@
+
+sunct
+<form id="formNuevoDetalle">
+    <div class="modal-body">
+        <input type="hidden" id="detalle_catalogo_id" name="sntcata_id">
+      ->
+    </div>
+</form>
+
+
+
+$(document).on('click', '.btnVerDetallesCatalogo', function () {
+    var id = $(this).data('id');
+    var codigo = $(this).data('codigo');
+    var nombre = $(this).data('nombre');
+
+    catalogoSeleccionadoId = id;
+    $('#detalle_catalogo_id').val(id || '');
+    $('#modalDetalles').modal('show');
+    cargarDetallesCatalogo(id, codigo, nombre);
+});
+
+$('#btnNuevoDetalle').on('click', function () {
+    var idCatalogo = catalogoSeleccionadoId || $('#detalle_catalogo_id').val();
+    if (!idCatalogo) {
+        alert('Primero abre los detalles de un catálogo válido.');
+        return;
+    }
+    $('#formNuevoDetalle')[0].reset();
+    $('#detalle_catalogo_id').val(idCatalogo);
+    $('#modalNuevoDetalle').modal('show');
+});
+
+$('#formNuevoDetalle').on('submit', function (e) {
+    e.preventDefault();
+    var idCatalogo = $('#detalle_catalogo_id').val() || catalogoSeleccionadoId;
+    if (!idCatalogo) {
+        alert('No se detectó el ID del catálogo.');
+        return;
+    }
+    $('#detalle_catalogo_id').val(idCatalogo);
+    // ... tu $.ajax a ../proc/guardar_detalle_catalogo_sunat.php
+});
+
+
+
+prc
+$catalogo_id = isset($_POST['sntcata_id']) ? (int) $_POST['sntcata_id'] : 0;
+if ($catalogo_id <= 0) {
+    echo json_encode(['success' => false, 'message' => 'Falta el ID del catálogo padre.']);
+    exit;
+}
+
+// Verificar que exista en snt.catalogo
+$chk = $conexion->prepare("SELECT `sntcata_id` FROM `snt.catalogo` WHERE `sntcata_id` = ? LIMIT 1");
+$chk->bind_param('i', $catalogo_id);
+$chk->execute();
+$chk->store_result();
+if ($chk->num_rows === 0) {
+    echo json_encode(['success' => false, 'message' => 'El catálogo seleccionado no existe.']);
+    exit;
+}
+$chk->close();
