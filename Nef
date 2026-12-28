@@ -1,0 +1,32 @@
+#modalEditarDetalleCalendario {
+    z-index: 1060;
+}
+
+
+// Abrir modal Editar Registro de detalle
+$(document).on('click', '.btnEditarDetalle', function () {
+    var $btn = $(this);
+    var incidenciafecha = $btn.data('incidenciafecha') || '';
+    var baseDias = $btn.data('basedias') || '';
+
+    $('#edit_detalle_id').val($btn.data('id'));
+    $('#edit_detalle_nombre').val($btn.data('nombre'));
+    $('#edit_detalle_incidencia').val($btn.data('incidencia'));
+    $('#edit_detalle_dia_semana').val($btn.data('diasemana'));
+    $('#edit_detalle_medida').val($btn.data('medida'));
+    $('#edit_detalle_mes').val($btn.data('mes'));
+    $('#edit_detalle_anio').val($btn.data('anio'));
+    $('#edit_detalle_tipo_dia').val($btn.data('tipodia'));
+
+    $('#formEditarDetalleCalendario input[name="incidenciafecha"]').prop('checked', false);
+    if (incidenciafecha !== '') {
+        $('#formEditarDetalleCalendario input[name="incidenciafecha"][value="' + incidenciafecha + '"]').prop('checked', true);
+    }
+
+    $('#formEditarDetalleCalendario input[name="baseDias"]').prop('checked', false);
+    if (baseDias !== '') {
+        $('#formEditarDetalleCalendario input[name="baseDias"][value="' + baseDias + '"]').prop('checked', true);
+    }
+
+    $('#modalEditarDetalleCalendario').modal('show');
+});
