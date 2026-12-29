@@ -1,0 +1,663 @@
+<?php
+$lista_codigos_calendario_pages = 'calendario_eventos.php';
+include_once '../../inclu/nav.php';
+require '../../conexion/conexion.php';
+
+// Asegurar que trabajamos con la sociedad de la sesión
+$empresa_id    = isset($_SESSION['empresa_id']) ? (int) $_SESSION['empresa_id'] : 0;
+$empresa_color = isset($_SESSION['empresa_color']) ? $_SESSION['empresa_color'] : '#003366';
+?>
+<script>
+    window.empresaColor = <?php echo json_encode($empresa_color); ?>;
+</script>
+
+<style>
+    /* Asegura que el dropdown de select2 se muestre sobre el modal */
+    .select2-container.select2-container--open {
+        z-index: 9999 !important;
+    }
+
+    .select2-dropdown {
+        z-index: 9999 !important;
+    }
+
+    /* Tabla única del mes seleccionado */
+    #tablaCalendarioMes th,
+    #tablaCalendarioMes td {
+        padding: 10px 8px;
+        font-size: 14px;
+        text-align: center;
+        vertical-align: middle;
+        min-width: 90px;
+    }
+
+    #tablaCalendarioMes th.col-sem,
+    #tablaCalendarioMes td.col-sem {
+        background-color: #f4f6f9;
+        font-weight: 700;
+        color: #334155;
+        width: 95px;
+    }
+
+    .dia-celda {
+        cursor: pointer;
+        transition: background-color 0.15s ease;
+    }
+
+    .dia-celda:hover {
+        outline: 2px solid #0059ff;
+        outline-offset: -2px;
+    }
+
+    .dia-finde {
+        background-color: #dbeafe !important;
+        color: #0f172a;
+        font-weight: 600;
+    }
+
+    .dia-feriado {
+        background-color: #fee2e2 !important;
+        color: #991b1b;
+        font-weight: 700;
+    }
+
+    .dia-seleccionado {
+        outline: 3px solid #eab308 !important;
+        outline-offset: -2px;
+    }
+
+    .dia-filtrado-tenue {
+        opacity: 0.35;
+    }
+
+    #listaFeriadosResumen tr.fila-seleccionada {
+        background-color: #dbeafe !important;
+    }
+
+    #listaFeriadosResumen tr {
+        cursor: pointer;
+    }
+</style>
+
+<section class="content-header">
+</section>
+
+<section>
+    <div class="container-fluid">
+        <div class="row">
+            <div class="col-md-12">
+                <div class="card card-primary">
+                    <div class="card-header" style="background-color: <?php echo htmlspecialchars($empresa_color, ENT_QUOTES, 'UTF-8'); ?>;">
+                        <h1 class="card-title" id="tituloModuloCalendario" style="font-size: 23px;">CALENDARIO - 2027</h1>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="content">
+    <div class="container-fluid">
+        <div class="card">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center flex-wrap mb-3" style="gap: 1rem;">
+                    <div class="d-flex justify-content-start align-items-center flex-wrap" style="gap: 0.75rem;">
+                        <button type="button" class="btn btn-primary" id="btnNuevoFeriado">
+                            <i class="fa fa-plus"></i> Agregar Feriado
+                        </button>
+                        <button type="button" class="btn btn-info" id="btnGenerarAnio">
+                            <i class="fa fa-calendar-plus"></i> Generar <span id="lblBtnAnio">2027</span>
+                        </button>
+                        <select id="selectAnioCalendario" class="form-control" style="width: 120px;" aria-label="Seleccionar año">
+                            <option value="2026">2026</option>
+                            <option value="2027" selected>2027</option>
+                            <option value="2028">2028</option>
+                            <option value="2029">2029</option>
+                            <option value="2030">2030</option>
+                        </select>
+                        <select id="selectMesCalendario" class="form-control" style="width: 180px;" aria-label="Seleccionar mes">
+                            <option value="1">Enero</option>
+                            <option value="2">Febrero</option>
+                            <option value="3">Marzo</option>
+                            <option value="4">Abril</option>
+                            <option value="5">Mayo</option>
+                            <option value="6">Junio</option>
+                            <option value="7">Julio</option>
+                            <option value="8">Agosto</option>
+                            <option value="9">Septiembre</option>
+                            <option value="10">Octubre</option>
+                            <option value="11">Noviembre</option>
+                            <option value="12">Diciembre</option>
+                        </select>
+                        <input type="text" id="buscadorTablaCalendario" class="form-control" style="width: 230px;" placeholder="Buscar feriado o fecha...">
+                        <button type="button" class="btn btn-danger" id="btnEliminarFeriado">
+                            <i class="fa fa-trash"></i> Eliminar Feriado
+                        </button>
+                    </div>
+
+                    <div class="d-flex align-items-center small flex-wrap" style="gap: 0.75rem;">
+                        <span><span class="badge badge-light border">&nbsp;&nbsp;&nbsp;</span> Laborable</span>
+                        <span><span class="badge" style="background:#dbeafe;color:#0f172a;">&nbsp;&nbsp;&nbsp;</span> Fin de semana</span>
+                        <span><span class="badge" style="background:#fee2e2;color:#991b1b;">&nbsp;&nbsp;&nbsp;</span> Feriado</span>
+                    </div>
+                </div>
+
+                <div class="alert alert-light border py-2 px-3 mb-3 d-flex justify-content-between align-items-center flex-wrap" style="gap: .5rem;">
+                    <div>
+                        <strong>Feriado seleccionado:</strong>
+                        <span id="lblFeriadoSeleccionado" class="text-muted">Ninguno (haz clic en un día feriado o en la lista de abajo)</span>
+                    </div>
+                    <span class="badge badge-secondary" id="badgeTotalFeriados">0 feriados</span>
+                </div>
+
+                <!-- Encabezado del mes activo -->
+                <div class="border rounded mb-4">
+                    <div class="py-2 px-3 text-white font-weight-bold text-center"
+                         id="tituloMesActivo"
+                         style="font-size: 18px; background: <?php echo htmlspecialchars($empresa_color, ENT_QUOTES, 'UTF-8'); ?>;">
+                        Enero 2027
+                    </div>
+                    <div class="table-responsive">
+                        <table id="tablaCalendarioMes" class="table table-bordered mb-0" style="width:100%">
+                            <thead style="background:#f8fafc; color:#0f172a;">
+                                <tr>
+                                    <th class="col-sem">NºSem</th>
+                                    <th>Lun</th>
+                                    <th>Mar</th>
+                                    <th>Mié</th>
+                                    <th>Jue</th>
+                                    <th>Vie</th>
+                                    <th>Sáb</th>
+                                    <th>Dom</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="8" class="text-center text-muted py-4">Cargando calendario...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Tabla auxiliar de feriados para selección rápida al eliminar -->
+                <div>
+                    <h6 class="font-weight-bold mb-2">Feriados Registrados (<span id="lblAnioFeriados">2027</span>)</h6>
+                    <div class="table-responsive" style="max-height: 260px; overflow-y: auto;">
+                        <table id="listaFeriadosResumen" class="table table-bordered table-striped table-hover table-sm mb-0" style="width:100%">
+                            <thead style="background:<?php echo htmlspecialchars($empresa_color, ENT_QUOTES, 'UTF-8'); ?>; color:white; font-size: 12.5px;">
+                                <tr>
+                                    <th class="text-center">NOMBRE</th>
+                                    <th class="text-center">FECHA INICIO</th>
+                                    <th class="text-center">FECHA FIN</th>
+                                    <th class="text-center">DÍAS</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="4" class="text-center text-muted">Sin datos cargados.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Modal Nuevo Feriado -->
+<div class="modal fade" id="modalNuevoFeriado" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header" style="background: rgba(0, 89, 255, 0.98); color: #ffff;">
+                <h5 class="modal-title">Registrar Feriado</h5>
+                <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+            <form id="formNuevoFeriado">
+                <div class="modal-body">
+                    <div class="form-group mb-3">
+                        <label for="feriado_nombre" class="fw-bold">Nombre Feriado</label>
+                        <input type="text" class="form-control" id="feriado_nombre" name="nombre" maxlength="85" required placeholder="Ej. Día de la Independencia">
+                    </div>
+
+                    <div class="card p-3 mb-0">
+                        <div class="row">
+                            <div class="col-md-5 form-group mb-2 mb-md-0">
+                                <label class="fw-bold" for="feriado_fecha_inicio">Fecha de Inicio</label>
+                                <input class="form-control" type="date" name="inicio" id="feriado_fecha_inicio" required>
+                            </div>
+                            <div class="col-md-5 form-group mb-2 mb-md-0">
+                                <label class="fw-bold" for="feriado_fecha_fin">Fecha Fin</label>
+                                <input class="form-control" type="date" name="fin" id="feriado_fecha_fin" required>
+                            </div>
+                            <div class="col-md-2 form-group mb-0">
+                                <label class="fw-bold" for="feriado_total_dias">Total Días</label>
+                                <input class="form-control text-center font-weight-bold" type="text" id="feriado_total_dias" name="total_dias" value="0" readonly>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary" id="btnGuardarFeriado">Guardar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<?php include_once '../../inclu/footer.php'; ?>
+
+<script>
+    $(document).ready(function () {
+        var feriadoSeleccionadoId = null;
+        var feriadoSeleccionadoNombre = '';
+        var mapaDiasAnio = {};
+        var datosFeriadosCache = [];
+
+        var NOMBRES_MESES = [
+            'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+            'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+        ];
+
+        function getAnioActivo() {
+            return parseInt($('#selectAnioCalendario').val(), 10) || 2027;
+        }
+
+        function actualizarEtiquetasAnio() {
+            var anio = getAnioActivo();
+            $('#tituloModuloCalendario').text('CALENDARIO - ' + anio);
+            $('#lblBtnAnio').text(anio);
+            $('#lblAnioFeriados').text(anio);
+            $('#feriado_fecha_inicio, #feriado_fecha_fin')
+                .attr('min', anio + '-01-01')
+                .attr('max', anio + '-12-31');
+        }
+
+        function escapeHtml(texto) {
+            return $('<span>').text(texto === null || texto === undefined ? '' : String(texto)).html();
+        }
+
+        // Cerrar modales con botón Cancelar / Cerrar
+        $(document).on('click', '[data-dismiss="modal"], [data-bs-dismiss="modal"]', function () {
+            $(this).closest('.modal').modal('hide');
+        });
+
+        // Calcular total de días automáticamente al cambiar fechas
+        function calcularTotalDias() {
+            var ini = $('#feriado_fecha_inicio').val();
+            var fin = $('#feriado_fecha_fin').val();
+            if (!ini || !fin) {
+                $('#feriado_total_dias').val('0');
+                return;
+            }
+            var dIni = new Date(ini + 'T00:00:00');
+            var dFin = new Date(fin + 'T00:00:00');
+            if (isNaN(dIni.getTime()) || isNaN(dFin.getTime()) || dFin < dIni) {
+                $('#feriado_total_dias').val('0');
+                return;
+            }
+            var diffDias = Math.round((dFin - dIni) / (1000 * 60 * 60 * 24)) + 1;
+            $('#feriado_total_dias').val(diffDias);
+        }
+
+        $('#feriado_fecha_inicio, #feriado_fecha_fin').on('change', calcularTotalDias);
+
+        // Número de semana ISO en JS
+        function getSemanaISO(dateObj) {
+            var d = new Date(Date.UTC(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate()));
+            var dayNum = d.getUTCDay() || 7;
+            d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+            var yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+            return Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+        }
+
+        function formatoFechaISO(dateObj) {
+            var y = dateObj.getFullYear();
+            var m = String(dateObj.getMonth() + 1).padStart(2, '0');
+            var d = String(dateObj.getDate()).padStart(2, '0');
+            return y + '-' + m + '-' + d;
+        }
+
+        function construirMapaAnio(anio, diasBackend, feriadosBackend) {
+            var mapa = {};
+            var fecha = new Date(anio, 0, 1);
+            while (fecha.getFullYear() === anio) {
+                var iso = formatoFechaISO(fecha);
+                var diaSemana = fecha.getDay();
+                var esFinde = (diaSemana === 0 || diaSemana === 6);
+                mapa[iso] = {
+                    fecha: iso,
+                    mes: fecha.getMonth() + 1,
+                    dia: fecha.getDate(),
+                    semana: getSemanaISO(fecha),
+                    es_finde: esFinde,
+                    es_feriado: false,
+                    feriado_id: null,
+                    feriado_nombre: ''
+                };
+                fecha.setDate(fecha.getDate() + 1);
+            }
+
+            if (Array.isArray(diasBackend)) {
+                diasBackend.forEach(function (d) {
+                    var iso = d.calendario_fecha || d.fecha || '';
+                    if (!mapa[iso]) return;
+                    var nombreCal = String(d.calendario_nombre || '');
+                    var fIdDia = d.feriado_id || null;
+                    if (fIdDia || nombreCal.toLowerCase().indexOf('feriado') > -1) {
+                        mapa[iso].es_feriado = true;
+                        mapa[iso].feriado_id = fIdDia;
+                        mapa[iso].feriado_nombre = d.feriado_nombre || nombreCal;
+                    }
+                });
+            }
+
+            if (Array.isArray(feriadosBackend)) {
+                feriadosBackend.forEach(function (f) {
+                    var fId = f.feriado_id || f.id;
+                    var fNombre = f.feriado_nombre || f.nombre || 'Feriado';
+                    var fIni = f.feriado_inicio || f.inicio || '';
+                    var fFin = f.feriado_fin || f.fin || fIni;
+                    if (!fIni) return;
+
+                    var cur = new Date(fIni + 'T00:00:00');
+                    var end = new Date(fFin + 'T00:00:00');
+                    while (cur <= end) {
+                        var iso = formatoFechaISO(cur);
+                        if (mapa[iso]) {
+                            mapa[iso].es_feriado = true;
+                            mapa[iso].feriado_id = fId;
+                            mapa[iso].feriado_nombre = fNombre;
+                        }
+                        cur.setDate(cur.getDate() + 1);
+                    }
+                });
+            }
+
+            return mapa;
+        }
+
+        function seleccionarFeriado(id, nombre) {
+            feriadoSeleccionadoId = id || null;
+            feriadoSeleccionadoNombre = nombre || '';
+
+            $('#tablaCalendarioMes .dia-celda').removeClass('dia-seleccionado');
+            $('#listaFeriadosResumen tbody tr').removeClass('fila-seleccionada');
+
+            if (feriadoSeleccionadoId) {
+                $('#tablaCalendarioMes .dia-celda[data-feriado-id="' + feriadoSeleccionadoId + '"]').addClass('dia-seleccionado');
+                $('#listaFeriadosResumen tbody tr[data-id="' + feriadoSeleccionadoId + '"]').addClass('fila-seleccionada');
+                $('#lblFeriadoSeleccionado').text(feriadoSeleccionadoNombre + ' (ID: ' + feriadoSeleccionadoId + ')').removeClass('text-muted');
+            } else {
+                $('#lblFeriadoSeleccionado').text('Ninguno (haz clic en un día feriado o en la lista de abajo)').addClass('text-muted');
+            }
+        }
+
+        function renderMesUnico(mes) {
+            var anio = getAnioActivo();
+            mes = parseInt(mes, 10) || 1;
+            $('#tituloMesActivo').text(NOMBRES_MESES[mes - 1] + ' ' + anio);
+
+            var primerDia = new Date(anio, mes - 1, 1);
+            var ultimoDia = new Date(anio, mes, 0);
+            var totalDiasMes = ultimoDia.getDate();
+            var offsetInicio = (primerDia.getDay() + 6) % 7; // 0=Lun ... 6=Dom
+            var diaActual = 1;
+            var filasHtml = '';
+
+            while (diaActual <= totalDiasMes) {
+                var fechaFila = new Date(anio, mes - 1, diaActual);
+                var numSemana = getSemanaISO(fechaFila);
+                filasHtml += '<tr><td class="col-sem">' + numSemana + '</td>';
+
+                for (var col = 0; col < 7; col++) {
+                    if ((diaActual === 1 && col < offsetInicio) || diaActual > totalDiasMes) {
+                        filasHtml += '<td class="text-muted bg-light">&nbsp;</td>';
+                    } else {
+                        var dObj = new Date(anio, mes - 1, diaActual);
+                        var iso = formatoFechaISO(dObj);
+                        var info = mapaDiasAnio[iso] || { es_finde: (col >= 5), es_feriado: false };
+                        var clases = ['dia-celda'];
+                        var tituloAttr = iso;
+                        var dataFeriado = '';
+
+                        if (info.es_feriado) {
+                            clases.push('dia-feriado');
+                            tituloAttr = iso + ' - ' + (info.feriado_nombre || 'Feriado');
+                            if (info.feriado_id) {
+                                dataFeriado = ' data-feriado-id="' + escapeHtml(info.feriado_id) + '"' +
+                                              ' data-feriado-nombre="' + escapeHtml(info.feriado_nombre) + '"';
+                            }
+                        } else if (info.es_finde) {
+                            clases.push('dia-finde');
+                            tituloAttr = iso + ' - Fin de semana';
+                        }
+
+                        var etiquetaExtra = info.es_feriado
+                            ? '<div class="small text-truncate" style="max-width:120px;margin:2px auto 0;">' + escapeHtml(info.feriado_nombre || 'Feriado') + '</div>'
+                            : '';
+
+                        filasHtml += '<td class="' + clases.join(' ') + '" data-fecha="' + iso + '"' + dataFeriado + ' title="' + escapeHtml(tituloAttr) + '">' +
+                            '<div>' + String(diaActual).padStart(2, '0') + '</div>' +
+                            etiquetaExtra +
+                            '</td>';
+                        diaActual++;
+                    }
+                }
+                filasHtml += '</tr>';
+            }
+
+            $('#tablaCalendarioMes tbody').html(filasHtml);
+            aplicarBuscador();
+            if (feriadoSeleccionadoId) {
+                seleccionarFeriado(feriadoSeleccionadoId, feriadoSeleccionadoNombre);
+            }
+        }
+
+        function renderListaFeriados(feriados) {
+            var anio = getAnioActivo();
+            var $tbody = $('#listaFeriadosResumen tbody').empty();
+            var lista = Array.isArray(feriados) ? feriados : [];
+            $('#badgeTotalFeriados').text(lista.length + (lista.length === 1 ? ' feriado' : ' feriados'));
+
+            if (!lista.length) {
+                $tbody.html('<tr><td colspan="4" class="text-center text-muted">No hay feriados registrados para ' + anio + '.</td></tr>');
+                return;
+            }
+
+            lista.forEach(function (f) {
+                var id = f.feriado_id || f.id || '';
+                var nombre = f.feriado_nombre || f.nombre || '';
+                var ini = f.feriado_inicio || f.inicio || '';
+                var fin = f.feriado_fin || f.fin || ini;
+                var dias = f.feriado_totaldias || f.total_dias || '';
+
+                if (!dias && ini && fin) {
+                    var dIni = new Date(ini + 'T00:00:00');
+                    var dFin = new Date(fin + 'T00:00:00');
+                    if (!isNaN(dIni) && !isNaN(dFin) && dFin >= dIni) {
+                        dias = Math.round((dFin - dIni) / (1000 * 60 * 60 * 24)) + 1;
+                    }
+                }
+
+                var $tr = $('<tr>')
+                    .attr('data-id', id)
+                    .attr('data-nombre', nombre)
+                    .append('<td>' + escapeHtml(nombre) + '</td>')
+                    .append('<td>' + escapeHtml(ini) + '</td>')
+                    .append('<td>' + escapeHtml(fin) + '</td>')
+                    .append('<td>' + escapeHtml(dias) + '</td>');
+
+                $tbody.append($tr);
+            });
+        }
+
+        function aplicarBuscador() {
+            var texto = $('#buscadorTablaCalendario').val().toLowerCase().trim();
+
+            $('#tablaCalendarioMes .dia-celda').each(function () {
+                if (texto === '') {
+                    $(this).removeClass('dia-filtrado-tenue');
+                } else {
+                    var title = String($(this).attr('title') || '').toLowerCase();
+                    $(this).toggleClass('dia-filtrado-tenue', title.indexOf(texto) === -1);
+                }
+            });
+
+            $('#listaFeriadosResumen tbody tr').each(function () {
+                if ($(this).find('td').length === 1) return;
+                var filaTexto = $(this).text().toLowerCase();
+                $(this).toggle(texto === '' || filaTexto.indexOf(texto) > -1);
+            });
+        }
+
+        $('#selectAnioCalendario').on('change', function () {
+            actualizarEtiquetasAnio();
+            cargarCalendarioAnio();
+        });
+
+        $('#selectMesCalendario').on('change', function () {
+            renderMesUnico($(this).val());
+        });
+
+        $('#buscadorTablaCalendario').on('keyup', aplicarBuscador);
+
+        function cargarCalendarioAnio() {
+            var anio = getAnioActivo();
+            seleccionarFeriado(null, '');
+            $.getJSON('../proc/listar_calendario.php', { anio: anio })
+                .done(function (res) {
+                    var dias = Array.isArray(res) ? res : (res.dias || res.data || []);
+                    var feriados = Array.isArray(res) ? [] : (res.feriados || []);
+                    datosFeriadosCache = feriados;
+                    mapaDiasAnio = construirMapaAnio(anio, dias, feriados);
+                    renderMesUnico($('#selectMesCalendario').val());
+                    renderListaFeriados(feriados);
+                })
+                .fail(function () {
+                    datosFeriadosCache = [];
+                    mapaDiasAnio = construirMapaAnio(anio, [], []);
+                    renderMesUnico($('#selectMesCalendario').val());
+                    renderListaFeriados([]);
+                });
+        }
+
+        // Generar días del año seleccionado en fac.calendario
+        $('#btnGenerarAnio').on('click', function () {
+            var anio = getAnioActivo();
+            if (!confirm('¿Generar todos los días del año ' + anio + ' en el calendario?')) return;
+            var $btn = $(this);
+            $btn.prop('disabled', true).text('Generando...');
+
+            $.ajax({
+                url: '../proc/generar_anio_calendario.php',
+                type: 'POST',
+                data: { anio: anio },
+                dataType: 'json'
+            }).done(function (res) {
+                alert((res && res.message) ? res.message : 'Proceso completado.');
+                cargarCalendarioAnio();
+            }).fail(function (xhr, status) {
+                alert('Error al generar ' + anio + ' (' + status + ').');
+            }).always(function () {
+                $btn.prop('disabled', false).html('<i class="fa fa-calendar-plus"></i> Generar <span id="lblBtnAnio">' + anio + '</span>');
+            });
+        });
+
+        // Clic en día feriado de la tabla mensual
+        $(document).on('click', '#tablaCalendarioMes .dia-celda', function () {
+            var fId = $(this).data('feriado-id');
+            var fNombre = $(this).data('feriado-nombre');
+            if (fId) {
+                seleccionarFeriado(fId, fNombre);
+            }
+        });
+
+        // Clic en fila de la tabla de feriados
+        $(document).on('click', '#listaFeriadosResumen tbody tr', function () {
+            if ($(this).find('td').length === 1) return;
+            seleccionarFeriado($(this).data('id'), $(this).data('nombre'));
+        });
+
+        // Abrir modal para agregar nuevo feriado
+        $('#btnNuevoFeriado').on('click', function () {
+            var anio = getAnioActivo();
+            $('#formNuevoFeriado')[0].reset();
+            $('#feriado_total_dias').val('0');
+            $('#feriado_fecha_inicio, #feriado_fecha_fin')
+                .attr('min', anio + '-01-01')
+                .attr('max', anio + '-12-31');
+            $('#modalNuevoFeriado').modal('show');
+        });
+
+        // Guardar nuevo feriado por AJAX
+        $('#formNuevoFeriado').on('submit', function (e) {
+            e.preventDefault();
+            var fIni = $('#feriado_fecha_inicio').val();
+            var fFin = $('#feriado_fecha_fin').val();
+
+            if (!fIni || !fFin || fFin < fIni) {
+                alert('Verifica que la fecha fin no sea menor que la fecha de inicio.');
+                return;
+            }
+
+            var $btn = $('#btnGuardarFeriado');
+            $btn.prop('disabled', true).text('Guardando...');
+
+            $.ajax({
+                url: '../proc/guardar_feriado.php',
+                type: 'POST',
+                data: $(this).serialize(),
+                dataType: 'json'
+            }).done(function (res) {
+                if (res && res.success) {
+                    alert(res.message || 'Feriado registrado correctamente.');
+                    $('#modalNuevoFeriado').modal('hide');
+                    cargarCalendarioAnio();
+                } else {
+                    alert((res && res.message) ? res.message : 'No se pudo guardar el feriado.');
+                }
+            }).fail(function (xhr, status) {
+                alert('Error al guardar el Feriado (' + status + ').');
+            }).always(function () {
+                $btn.prop('disabled', false).text('Guardar');
+            });
+        });
+
+        // Eliminar feriado seleccionado por AJAX
+        $('#btnEliminarFeriado').on('click', function () {
+            if (!feriadoSeleccionadoId) {
+                alert('Primero haz clic en un día feriado o en la fila del feriado que deseas eliminar.');
+                return;
+            }
+
+            if (!confirm('¿Seguro que deseas eliminar el feriado "' + feriadoSeleccionadoNombre + '"?')) {
+                return;
+            }
+
+            var $btn = $(this);
+            $btn.prop('disabled', true);
+
+            $.ajax({
+                url: '../proc/eliminar_feriado.php',
+                type: 'POST',
+                data: { id: feriadoSeleccionadoId },
+                dataType: 'json'
+            }).done(function (res) {
+                if (res && res.success) {
+                    alert(res.message || 'Feriado eliminado correctamente.');
+                    cargarCalendarioAnio();
+                } else {
+                    alert((res && res.message) ? res.message : 'No se pudo eliminar el feriado.');
+                }
+            }).fail(function (xhr, status) {
+                alert('Error al eliminar el feriado (' + status + ').');
+            }).always(function () {
+                $btn.prop('disabled', false);
+            });
+        });
+
+        actualizarEtiquetasAnio();
+        cargarCalendarioAnio();
+    });
+</script>
